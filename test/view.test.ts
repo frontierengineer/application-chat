@@ -51,6 +51,8 @@ type Locator = {
 let browser: { newPage(options?: Record<string, unknown>): Promise<Page>; close(): Promise<void> } | null = null;
 let bundle = '';
 let designSystem = '';
+// Frontier's one check of a view: every control shown that says nothing in data-info, by name.
+let undescribed = '';
 
 before(async () => {
   assert.ok(available, `the browser tests need Playwright, esbuild and the Design System from a Frontier checkout at ${frontier}; set FRONTIER_REPO`);
@@ -61,6 +63,8 @@ before(async () => {
     stdin: { contents: `import { designSystemProvider } from ${JSON.stringify(designSystemEntry)};\nconst system = await designSystemProvider.provide({});\nconst style = document.createElement('style');\nstyle.textContent = system.stylesheet;\ndocument.head.append(style);\nsystem.installBehaviors(window);`, resolveDir: frontier, loader: 'ts' },
     bundle: true, format: 'esm', platform: 'browser', target: 'chrome120', write: false, absWorkingDir: frontier,
   }).outputFiles[0]!.text;
+  const { undescribedIn } = (await import(join(frontier, 'scripts', 'tools', 'ui', 'undescribed.ts'))) as { undescribedIn: (root: unknown) => string[] };
+  undescribed = `(${undescribedIn.toString()})(document)`;
   const { chromium } = (await import(playwrightEntry)) as { chromium: { launch(): Promise<typeof browser> } };
   browser = await chromium.launch();
   if (shots) mkdirSync(shots, { recursive: true });
@@ -104,7 +108,13 @@ async function startChat(page: Page, prompt: string): Promise<void> {
   await page.evaluate('window.finish()');
 }
 
+// Every control the view shows says what it does in data-info, for the Surface's info bar.
+async function said(page: Page, state: string): Promise<void> {
+  assert.deepEqual(await page.evaluate<string[]>(undescribed), [], `${state}: each control shown that says nothing in data-info`);
+}
+
 async function shot(page: Page, name: string): Promise<void> {
+  await said(page, name);
   if (shots) await page.screenshot({ path: join(shots, `${name}.png`) });
 }
 
@@ -148,6 +158,7 @@ test('a first chat starts from one prompt, streams its turn, queues, cancels, sw
   assert.equal(await page.getByRole('button', { name: 'Queue' }).isVisible(), true);
   await page.getByLabel('Prompt', { exact: true }).press('Enter');
   await page.getByText('Prompt queued').waitFor();
+  await said(page, 'a prompt queued');
   await page.evaluate('window.finish()');
   await page.getByText('Also run the whole suite').waitFor();
   assert.equal(await page.getByText('Only the live conversation shows').count(), 0, 'history asked for during a turn is asked for again, not taken as no replay');
@@ -181,6 +192,7 @@ test('a first chat starts from one prompt, streams its turn, queues, cancels, sw
 
   await page.locator('input[type="file"]').setInputFiles([{ name: 'screen.png', mimeType: 'image/png', buffer: Buffer.from([137, 80, 78, 71]) }]);
   await page.getByText('screen.png', { exact: false }).waitFor();
+  await said(page, 'a file attached');
   await page.getByLabel('Prompt', { exact: true }).fill('Does this look right?');
   await page.getByLabel('Prompt', { exact: true }).press('Enter');
   await eventually(async () => (await page.evaluate<number>("window.installation.sessionMap.get('session-1').prompts.length")) === 3, 'the prompt with an image');
@@ -190,6 +202,7 @@ test('a first chat starts from one prompt, streams its turn, queues, cancels, sw
 
   await page.evaluate('window.finish()');
   await page.getByRole('button', { name: 'More' }).click();
+  await said(page, 'the More menu open');
   await page.getByRole('menuitem', { name: 'Release', exact: true }).click();
   await page.getByText('Its agent is stopped and its workspace slot is free.', { exact: false }).waitFor();
   assert.equal(await page.locator('.chat-list frontier-badge').first().textContent(), 'Released');
@@ -222,6 +235,7 @@ test('the new chat form says why a runtime is not ready, and starts a chat in a 
   await page.getByLabel('Worker', { exact: true }).selectOption('w1');
   await page.getByLabel('New workspace', { exact: true }).check();
   await page.getByLabel('Name', { exact: true }).fill('fix-login');
+  await said(page, 'a new workspace to be made');
   await page.getByLabel('Prompt', { exact: true }).fill('Start on the login fix');
   await page.getByRole('button', { name: 'Start chat' }).click();
   await page.locator('[data-part="user"]').first().waitFor();
@@ -318,6 +332,7 @@ test('with no runtime installed, the new chat form says so and points to install
   const page = await open('deck', undefined, 'window.installation.runtimes.length = 0');
   await page.getByRole('heading', { name: 'No runtime yet' }).waitFor();
   await page.getByText('Install an Application that offers one', { exact: false }).waitFor();
+  await said(page, 'no runtime installed');
   await page.close();
 });
 

@@ -24,6 +24,16 @@ function build<E extends HTMLElement>(element: E, attributes: Attributes, childr
   return element;
 }
 
+// What a control says in the Surface's info bar: its name, then what it does, in one sentence.
+export function info(title: string, description: string): Record<string, string> {
+  return { 'data-info-title': title, 'data-info': description };
+}
+
+export function say(element: Element, title: string, description: string): void {
+  element.setAttribute('data-info-title', title);
+  element.setAttribute('data-info', description);
+}
+
 export function style(css: string): HTMLStyleElement {
   return h('style', {}, css);
 }

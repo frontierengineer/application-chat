@@ -11,7 +11,7 @@ import type {
   WorkspaceProvisioner,
 } from '../../../application';
 import { type CreateChatInput, type CreateChatOutput, applicationId } from '../shared.ts';
-import { ds, fill, h, icon } from './dom.ts';
+import { ds, fill, h, icon, info, say } from './dom.ts';
 import type { ViewEnvironment } from './environment.ts';
 
 export interface NewChatDefaults {
@@ -57,13 +57,15 @@ let fieldCounter = 0;
 // control names in aria-describedby, so a screen reader hears the words with it.
 function about(id: string, text: string, label: string): { button: HTMLElement; popover: HTMLElement } {
   const popover = h('div', { id: `${id}-about`, class: 'about', popover: 'auto', style: `position-anchor: --${id}-about` }, text);
-  const button = h('button', { type: 'button', class: 'about-button', 'data-variant': 'ghost', 'data-size': 'small', 'aria-label': label, title: text, popovertarget: popover.id, style: `anchor-name: --${id}-about` }, icon('help'));
+  const button = h('button', { type: 'button', class: 'about-button', 'data-variant': 'ghost', 'data-size': 'small', 'aria-label': label, title: text, ...info(label, text), popovertarget: popover.id, style: `anchor-name: --${id}-about` }, icon('help'));
   return { button, popover };
 }
 
 // A field's label, its control, and a hint after it. What a setting is for is behind a question mark beside its label.
-function field(label: string, shown: HTMLElement, help?: string | null, aboutText?: { text: string; label: string } | null): HTMLElement {
+// The control says what it does in the info bar, titled by the field's label.
+function field(label: string, shown: HTMLElement, said: string, help?: string | null, aboutText?: { text: string; label: string } | null): HTMLElement {
   fieldCounter += 1;
+  say(shown, label, said);
   // A combobox is labelled through the select it holds, which names its field.
   const control = shown.localName === 'frontier-combobox' ? shown.querySelector('select') ?? shown : shown;
   const id = control.id || `field-${fieldCounter}`;
@@ -120,19 +122,20 @@ export class NewChatForm {
     this.workspaceName.placeholder = t('new.workspace_name_placeholder');
     this.workspaceBase.placeholder = t('new.workspace_base_placeholder');
     this.start.textContent = t('new.start');
+    say(this.start, t('new.start'), t('info.start'));
     this.definitionField = searchable(this.definition, t('new.find'), t('new.no_match'));
     this.personaField = searchable(this.persona, t('new.find'), t('new.no_match'));
     this.existingField = searchable(this.existingWorkspace, t('new.find'), t('new.no_match'));
-    this.options.append(h('summary', {}, h('strong', {}, t('new.options')), this.summaryText), this.optionsBody, this.workspaceBody);
+    this.options.append(h('summary', info(t('new.options'), t('info.options')), h('strong', {}, t('new.options')), this.summaryText), this.optionsBody, this.workspaceBody);
     this.form = h('form', { 'aria-labelledby': 'new-chat-heading' },
       h('h2', { id: 'new-chat-heading' }, t('new.heading')),
       h('p', { class: 'lead' }, t('new.lead')),
-      field(t('new.prompt'), this.prompt),
+      field(t('new.prompt'), this.prompt, t('info.prompt')),
       this.readiness,
       this.options,
       this.problem,
       ds('frontier-row', { justify: 'end' },
-        host.cancel ? h('button', { type: 'button', 'data-variant': 'ghost', onclick: () => host.cancel?.() }, t('new.cancel')) : null,
+        host.cancel ? h('button', { type: 'button', 'data-variant': 'ghost', ...info(t('new.cancel'), t('info.cancel')), onclick: () => host.cancel?.() }, t('new.cancel')) : null,
         this.start,
       ),
     );
@@ -238,7 +241,7 @@ export class NewChatForm {
         icon('chat'),
         h('h2', {}, t(runtimesMissing ? 'new.no_runtimes_heading' : 'new.no_workers_heading')),
         h('p', {}, t(runtimesMissing ? 'new.no_runtimes' : 'new.no_workers')),
-        h('button', { type: 'button', 'data-variant': 'primary', onclick: () => void this.load() }, t('new.check_again')),
+        h('button', { type: 'button', 'data-variant': 'primary', ...info(t('new.check_again'), t('info.check_again')), onclick: () => void this.load() }, t('new.check_again')),
       )));
       return;
     }
@@ -284,7 +287,7 @@ export class NewChatForm {
         const target = input as HTMLInputElement | HTMLSelectElement;
         this.settings[setting.key] = target instanceof HTMLInputElement && target.type === 'checkbox' ? target.checked : target instanceof HTMLInputElement && target.type === 'number' ? Number(target.value) : target.value;
       });
-      return field(setting.label, input, null, setting.description ? { text: setting.description, label: this.host.t('new.about_setting', { setting: setting.label }) } : null);
+      return field(setting.label, input, setting.description || t('info.setting'), null, setting.description ? { text: setting.description, label: this.host.t('new.about_setting', { setting: setting.label }) } : null);
     });
     this.definition.replaceChildren(
       h('option', { value: '' }, t('new.default_definition')),
@@ -293,13 +296,13 @@ export class NewChatForm {
       h('option', { value: '' }, t('new.no_persona')),
       ...this.data.personas.map((entry) => h('option', { value: entry.id }, entry.title)));
     this.optionsBody.replaceChildren(
-      field(t('new.runtime'), runtimeSelect),
-      field(t('new.worker'), workerSelect),
-      field(t('new.model'), searchable(modelSelect, t('new.find_model'), t('new.no_model')), groups.length === 0 ? t('new.no_models') : null),
+      field(t('new.runtime'), runtimeSelect, t('info.runtime')),
+      field(t('new.worker'), workerSelect, t('info.worker')),
+      field(t('new.model'), searchable(modelSelect, t('new.find_model'), t('new.no_model')), t('info.model'), groups.length === 0 ? t('new.no_models') : null),
       ...settingFields,
-      field(t('new.definition'), this.definitionField),
-      field(t('new.persona'), this.personaField),
-      field(t('new.title'), this.title),
+      field(t('new.definition'), this.definitionField, t('info.definition')),
+      field(t('new.persona'), this.personaField, t('info.persona')),
+      field(t('new.title'), this.title, t('info.title')),
     );
     this.drawWorkspace();
     const ready = report?.ready ?? false;
@@ -346,7 +349,7 @@ export class NewChatForm {
     if (this.workspaceMode === 'new' && provisioners.length === 0) this.workspaceMode = 'none';
     // A worker with no workspace provisioner says so behind a question mark beside the legend, not in a line of its own.
     const question = provisioners.length === 0 && workspaces.length === 0 ? about('workspace-mode', t('new.no_provisioners'), t('new.about_workspace')) : null;
-    const choices = ds('frontier-row', { wrap: true, gap: '4', role: 'radiogroup', 'aria-labelledby': 'workspace-legend', 'aria-describedby': question?.popover.id },
+    const choices = ds('frontier-row', { wrap: true, gap: '4', role: 'radiogroup', 'aria-labelledby': 'workspace-legend', 'aria-describedby': question?.popover.id, ...info(t('new.workspace'), t('info.workspace_mode')) },
       radio('none', t('new.no_workspace'), false),
       radio('existing', t('new.existing_workspace'), workspaces.length === 0),
       radio('new', t('new.new_workspace'), provisioners.length === 0),
@@ -354,11 +357,11 @@ export class NewChatForm {
     fill(this.workspaceBody,
       h('legend', { id: 'workspace-legend' }, h('span', { class: 'field-label' }, t('new.workspace'), question?.button, question?.popover)),
       choices,
-      this.workspaceMode === 'existing' ? field(t('new.workspace'), this.existingField) : null,
+      this.workspaceMode === 'existing' ? field(t('new.workspace'), this.existingField, t('info.existing_workspace')) : null,
       this.workspaceMode === 'new' ? h('div', { class: 'grid' },
-        field(t('new.provisioner'), this.provisioner),
-        field(t('new.workspace_name'), this.workspaceName, t('new.workspace_name_help')),
-        field(t('new.workspace_base'), this.workspaceBase, t('new.workspace_base_help')),
+        field(t('new.provisioner'), this.provisioner, t('info.provisioner')),
+        field(t('new.workspace_name'), this.workspaceName, t('info.workspace_name')),
+        field(t('new.workspace_base'), this.workspaceBase, t('info.workspace_base')),
       ) : null,
     );
   }

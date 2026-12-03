@@ -11,7 +11,7 @@ import { type Target, fieldsOf, fieldsOfNew, inTarget, onChatShown, openInChat, 
 import { type ChatPrompt, type ChatRecord, type PromptChatOutput, SEEN_MILLISECONDS, applicationId, chatKey, newId, seenKey } from '../shared.ts';
 import { failure, text } from '../text.ts';
 import { type ChatHandle, Conversation, type ConversationHost, type Width } from './conversation.ts';
-import { ds, h, icon, style } from './dom.ts';
+import { ds, h, icon, info, style } from './dom.ts';
 import { ago } from './format.ts';
 import { NewChatForm, type NewChatDefaults } from './new-chat.ts';
 import { css } from './styles.ts';
@@ -52,7 +52,7 @@ export class ChatApp {
     this.layout = layout;
     this.drafts = context.surfacePreferences.get<Record<string, string>>('drafts', {});
     const t = this.t;
-    const search = h('input', { type: 'search', placeholder: t('list.search'), 'aria-label': t('list.search') });
+    const search = h('input', { type: 'search', placeholder: t('list.search'), 'aria-label': t('list.search'), ...info(t('list.search'), t('info.search')) });
     search.addEventListener('input', () => {
       this.filter = search.value.trim().toLowerCase();
       this.drawList();
@@ -63,7 +63,7 @@ export class ChatApp {
         ds('frontier-row', { padding: '3' },
           h('h1', {}, t('list.heading')),
           ds('frontier-spacer'),
-          h('button', { type: 'button', 'data-variant': 'primary', 'data-size': 'small', title: t('list.new_help'), onclick: () => this.selectNew() }, icon('plus'), t('list.new')),
+          h('button', { type: 'button', 'data-variant': 'primary', 'data-size': 'small', title: t('list.new_help'), ...info(t('list.new'), t('info.new')), onclick: () => this.selectNew() }, icon('plus'), t('list.new')),
         ),
         ds('frontier-row', { padding: '3', style: 'padding-block-start: 0' }, search),
         ds('frontier-scroll', {}, ds('frontier-stack', { padding: '2', gap: '1' }, this.list)),
@@ -359,7 +359,7 @@ export class ChatApp {
     const others = [...this.sessions.values()].filter((session) => !chatSessions.has(session.id) && session.visibility === 'public' && matches(this.runtimeTitle(session.runtimeId)));
     const entry = (selection: Selection, title: string, meta: string, state: State) => {
       const current = JSON.stringify(selection) === JSON.stringify(this.selection);
-      return h('li', {}, h('button', { type: 'button', class: 'entry', 'aria-current': current ? 'true' : undefined, onclick: () => this.select(selection) },
+      return h('li', {}, h('button', { type: 'button', class: 'entry', 'aria-current': current ? 'true' : undefined, ...info(title, t(selection?.kind === 'chat' ? 'info.open_chat' : 'info.open_session')), onclick: () => this.select(selection) },
         h('span', { class: 'entry-title' }, title),
         stateBadge(state),
         h('span', { class: 'entry-meta' }, meta),
@@ -570,7 +570,7 @@ export class ChatApp {
         icon('chat'),
         h('h2', {}, this.t('app.empty_heading')),
         h('p', {}, names(this.context.instance.values()) ? this.t('app.chat_gone') : this.t('app.empty')),
-        h('button', { type: 'button', 'data-variant': 'primary', onclick: () => this.selectNew() }, icon('plus'), this.t('list.new')),
+        h('button', { type: 'button', 'data-variant': 'primary', ...info(this.t('list.new'), this.t('info.new')), onclick: () => this.selectNew() }, icon('plus'), this.t('list.new')),
       )));
     }
     if (this.layout === 'compact') this.root.replaceChildren(this.selection === null ? this.sidebar : main);

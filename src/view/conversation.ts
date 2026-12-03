@@ -12,7 +12,7 @@ import type {
 import { type ChatPrompt, type ChatRecord, promptText } from '../shared.ts';
 import { type Attachment, buildPrompt } from './attachments.ts';
 import { stateBadge, stateOf } from './app.ts';
-import { ds, h, icon } from './dom.ts';
+import { ds, h, icon, info, say } from './dom.ts';
 import type { ViewEnvironment } from './environment.ts';
 import { bytes, clock } from './format.ts';
 
@@ -71,7 +71,7 @@ export interface ConversationHost extends ViewEnvironment {
 
 export type Width = 'column' | 'fill';
 
-type Notice = { tone: 'info' | 'warning' | 'danger'; title: string; text: string; action?: { label: string; run: () => void } } | null;
+type Notice = { tone: 'info' | 'warning' | 'danger'; title: string; text: string; action?: { label: string; said: string; run: () => void } } | null;
 
 export class Conversation {
   readonly element: HTMLElement;
@@ -130,6 +130,12 @@ export class Conversation {
     this.handle = handle;
     const t = host.t;
     this.jump.append(icon('down'), t('conversation.jump'));
+    say(this.jump, t('conversation.jump'), t('info.jump'));
+    say(this.textarea, t('composer.label'), t('info.composer'));
+    say(this.stopButton, t('composer.stop'), t('info.stop'));
+    say(this.attachButton, t('composer.attach_label'), t('info.attach'));
+    say(this.fileInput, t('composer.attach_label'), t('info.attach'));
+    say(this.scroller, t('conversation.transcript'), t('info.transcript'));
     this.textarea.setAttribute('aria-label', t('composer.label'));
     this.textarea.placeholder = t('composer.placeholder');
     this.sendButton.setAttribute('aria-label', t('composer.send'));
@@ -154,10 +160,10 @@ export class Conversation {
     this.element = h('main', { class: 'main', 'aria-label': handle.title() },
       ds('frontier-stack', { fill: true, gap: '0' },
         ds('frontier-row', { class: 'conversation-header', padding: '4', gap: '3', align: 'start' },
-          host.layout === 'compact' ? h('button', { type: 'button', 'data-variant': 'ghost', 'aria-label': t('conversation.back'), onclick: () => host.back() }, icon('back')) : null,
+          host.layout === 'compact' ? h('button', { type: 'button', 'data-variant': 'ghost', 'aria-label': t('conversation.back'), ...info(t('conversation.back'), t('info.back')), onclick: () => host.back() }, icon('back')) : null,
           ds('frontier-stack', { gap: '1', class: 'titles' }, this.titleElement, this.badges),
           this.controls,
-          host.layout === 'wide' ? h('button', { type: 'button', 'data-variant': 'ghost', 'aria-label': t('list.new'), title: t('list.new_help'), onclick: () => host.newChat() }, icon('plus')) : null,
+          host.layout === 'wide' ? h('button', { type: 'button', 'data-variant': 'ghost', 'aria-label': t('list.new'), title: t('list.new_help'), ...info(t('list.new'), t('info.new')), onclick: () => host.newChat() }, icon('plus')) : null,
         ),
         this.notices,
         this.scroller,
@@ -385,7 +391,7 @@ export class Conversation {
   private drawMenu(values: string[]): HTMLElement | null {
     const t = this.host.t;
     const items: HTMLElement[] = [];
-    const item = (value: string, label: string, tone?: string) => h('li', {}, h('button', { type: 'button', 'data-value': value, 'data-tone': tone }, label));
+    const item = (value: string, label: string, tone?: string) => h('li', {}, h('button', { type: 'button', 'data-value': value, 'data-tone': tone, ...info(label, t(`info.${value.replace('-', '_')}`)) }, label));
     for (const value of values) {
       if (value === 'remove') items.push(h('li', {}, h('hr')), item('remove', t('conversation.remove'), 'danger'));
       else if (value.startsWith('width-')) items.push(h('li', {}, h('hr')), item(value, t(`conversation.${value.replace('-', '_')}`)));
@@ -394,7 +400,7 @@ export class Conversation {
     if (items[0]?.firstElementChild?.localName === 'hr') items.shift();
     if (items.length > 0) {
       const menu = ds('frontier-menu', {},
-        h('button', { type: 'button', 'data-variant': 'ghost' }, t('conversation.more'), icon('down')),
+        h('button', { type: 'button', 'data-variant': 'ghost', ...info(t('conversation.more'), t('info.more')) }, t('conversation.more'), icon('down')),
         h('menu', {}, ...items),
       );
       menu.addEventListener('frontier-select', (event) => {
@@ -439,7 +445,7 @@ export class Conversation {
           this.reportAction(answer, t('conversation.model_unavailable'));
         });
         // A runtime may list many models: typing filters them by any words of the model's name, version or group.
-        choices.push(ds('frontier-combobox', { label: t('conversation.model'), placeholder: t('conversation.find_model'), empty: t('conversation.no_model'), 'data-size': 'small', 'data-variant': 'ghost' }, select));
+        choices.push(ds('frontier-combobox', { label: t('conversation.model'), placeholder: t('conversation.find_model'), empty: t('conversation.no_model'), 'data-size': 'small', 'data-variant': 'ghost', ...info(t('conversation.model'), t('info.chat_model')) }, select));
         const version = groups.flatMap((group) => group.versions).find((entry) => entry.id === current?.modelId);
         for (const setting of version?.settings ?? []) choices.push(this.settingControl(session, setting, current?.settings ?? {}));
       } else {
@@ -448,7 +454,7 @@ export class Conversation {
       }
       const modes = session.modes();
       if (modes.available.length > 0) {
-        const select = h('select', { 'aria-label': t('conversation.mode'), 'data-size': 'small', 'data-variant': 'ghost' },
+        const select = h('select', { 'aria-label': t('conversation.mode'), 'data-size': 'small', 'data-variant': 'ghost', ...info(t('conversation.mode'), t('info.mode')) },
           ...modes.available.map((mode) => h('option', { value: mode.id, selected: mode.id === modes.current, title: mode.description ?? undefined }, mode.name)));
         select.addEventListener('change', async () => {
           const answer = await session.setMode(select.value);
@@ -464,7 +470,7 @@ export class Conversation {
     const label = field.label;
     if (field.type !== 'select' || !Array.isArray(field.choices)) return h('span', {});
     const current = values[field.key] ?? field.default ?? '';
-    const select = h('select', { 'aria-label': label, 'data-size': 'small', 'data-variant': 'ghost' },
+    const select = h('select', { 'aria-label': label, 'data-size': 'small', 'data-variant': 'ghost', ...info(label, field.description || this.host.t('info.setting')) },
       ...(field.choices as readonly { value: string; label?: string }[]).map((choice) => h('option', { value: choice.value, selected: choice.value === current }, choice.label ?? choice.value)));
     select.addEventListener('change', async () => {
       const model = session.model();
@@ -492,19 +498,19 @@ export class Conversation {
     const session = this.handle.session();
     const notices: Notice[] = [];
     if (!session && this.handle.record?.startFailure && !this.handle.record.starting) {
-      notices.push({ tone: 'danger', title: t('notice.start_failed_title'), text: this.handle.record.startFailure, ...(this.handle.resume ? { action: { label: t('notice.try_again'), run: () => void this.resume() } } : {}) });
+      notices.push({ tone: 'danger', title: t('notice.start_failed_title'), text: this.handle.record.startFailure, ...(this.handle.resume ? { action: { label: t('notice.try_again'), said: t('info.try_again_start'), run: () => void this.resume() } } : {}) });
     } else if (!session && this.handle.record?.releasedAt && !this.handle.record.starting) {
-      notices.push({ tone: 'info', title: t('notice.released_title'), text: t('notice.released'), ...(this.handle.resume ? { action: { label: t('conversation.resume'), run: () => void this.resume() } } : {}) });
+      notices.push({ tone: 'info', title: t('notice.released_title'), text: t('notice.released'), ...(this.handle.resume ? { action: { label: t('conversation.resume'), said: t('info.resume'), run: () => void this.resume() } } : {}) });
     }
     if (session && !session.isActive()) notices.push({ tone: 'warning', title: t('notice.inactive_title'), text: session.inactiveReason() ?? t('notice.inactive') });
     if (this.replayUnavailable) notices.push({ tone: 'info', title: t('notice.no_replay_title'), text: t('notice.no_replay') });
     if (this.historyProblem) {
-      notices.push({ tone: 'warning', title: t('notice.history_title'), text: this.historyProblem, action: { label: t('notice.try_again'), run: () => { const live = this.handle.session(); if (live) void this.loadHistory(live); } } });
+      notices.push({ tone: 'warning', title: t('notice.history_title'), text: this.historyProblem, action: { label: t('notice.try_again'), said: t('info.try_again_history'), run: () => { const live = this.handle.session(); if (live) void this.loadHistory(live); } } });
     }
-    if (this.actionProblem) notices.push({ tone: 'danger', title: t('notice.action_title'), text: this.actionProblem, action: { label: t('notice.dismiss'), run: () => { this.actionProblem = null; this.drawNotices(); } } });
+    if (this.actionProblem) notices.push({ tone: 'danger', title: t('notice.action_title'), text: this.actionProblem, action: { label: t('notice.dismiss'), said: t('info.dismiss'), run: () => { this.actionProblem = null; this.drawNotices(); } } });
     this.notices.replaceChildren(...notices.filter((notice): notice is NonNullable<Notice> => notice !== null).map((notice) => h('div', { role: notice.tone === 'danger' ? 'alert' : 'status', 'data-tone': notice.tone },
       h('p', {}, h('strong', {}, notice.title), notice.text),
-      notice.action ? h('button', { type: 'button', 'data-size': 'small', onclick: notice.action.run }, notice.action.label) : null,
+      notice.action ? h('button', { type: 'button', 'data-size': 'small', ...info(notice.action.label, notice.action.said), onclick: notice.action.run }, notice.action.label) : null,
     )));
   }
 
@@ -536,7 +542,7 @@ export class Conversation {
     if (this.queued) {
       const queued = this.queued;
       statusParts.push(ds('frontier-badge', { 'data-tone': 'warning', title: queued.text }, t('turn.queued')));
-      statusParts.push(h('button', { type: 'button', 'data-variant': 'ghost', 'data-size': 'small', onclick: async () => {
+      statusParts.push(h('button', { type: 'button', 'data-variant': 'ghost', 'data-size': 'small', ...info(t('turn.cancel_queued'), t('info.cancel_queued')), onclick: async () => {
         const live = this.handle.session();
         if (!live) return;
         const answer = await live.cancel(queued.turnId);
@@ -554,9 +560,10 @@ export class Conversation {
     this.sendButton.setAttribute('aria-busy', String(this.sending));
     this.sendButton.setAttribute('aria-label', turn ? t('composer.queue') : t('composer.send'));
     this.sendButton.title = turn ? t('composer.queue') : t('composer.send');
+    say(this.sendButton, turn ? t('composer.queue') : t('composer.send'), turn ? t('info.queue') : t('info.send'));
     this.chips.replaceChildren(...this.attachments.map((file, index) => h('span', { class: 'attachment' },
       `${file.name} · ${bytes(file.data.length, this.host.language)}`,
-      h('button', { type: 'button', 'data-variant': 'ghost', 'data-size': 'small', 'aria-label': t('composer.remove_attachment', { name: file.name }), onclick: () => {
+      h('button', { type: 'button', 'data-variant': 'ghost', 'data-size': 'small', 'aria-label': t('composer.remove_attachment', { name: file.name }), ...info(t('composer.remove_attachment', { name: file.name }), t('info.remove_attachment')), onclick: () => {
         this.attachments.splice(index, 1);
         this.drawComposer();
       } }, icon('delete')),
