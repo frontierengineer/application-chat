@@ -11,7 +11,7 @@ const opened: Answer = { ok: true, value: { instanceId: 'i-1', targetId: 't-1', 
 const noKeyboard: Answer = { ok: false, unavailable: true, message: 'Chat needs a keyboard, and this Surface has none.' };
 const noTarget: Answer = { ok: false, unavailable: true, message: 'This Deck has no Target for Chat to open in.' };
 
-function surface(options: { held?: readonly DeckPanel[]; answers?: Record<string, Answer>; chats?: Record<string, { id: string; title: string }>; created?: string } = {}) {
+function surface(options: { held?: readonly DeckPanel[]; answers?: Record<string, Answer>; chats?: Record<string, { id: string; title: string; sessionId?: string | null }>; created?: string } = {}) {
   const asked: { panelId: string; request: OpenRequest }[] = [];
   const called: { methodId: string; input: unknown }[] = [];
   const context = {
@@ -37,10 +37,14 @@ function surface(options: { held?: readonly DeckPanel[]; answers?: Record<string
 
 const tab = (panelId: string, key: string, values: DeckPanel['values'], targetId = 't-1'): DeckPanel => ({ instanceId: `i-${key}`, panelId, values, front: true, key, title: 'New chat', targetId, targetMode: targetId === '' ? '' : 'multi' });
 
-test('Open chat opens the chat keyed by its id, with the Chat panel\'s values and the chat\'s name for its tab', async () => {
-  const { asked, run } = surface({ chats: { c1: { id: 'c1', title: 'Fix the flaky login test' } } });
+test('Open chat opens the chat keyed by its id, with the Chat panel\'s values naming the chat and its session, and the chat\'s name for its tab', async () => {
+  const { asked, run } = surface({ chats: { c1: { id: 'c1', title: 'Fix the flaky login test', sessionId: 'session-7' }, c2: { id: 'c2', title: 'Released', sessionId: null } } });
   assert.equal(await run('open-chat', { chat: 'c1' }), undefined);
-  assert.deepEqual(asked, [{ panelId: 'chat', request: { key: 'c1', values: { chat: 'c1', sessionId: '', new: false }, title: 'Fix the flaky login test' } }]);
+  assert.equal(await run('open-chat', { chat: 'c2' }), undefined);
+  assert.deepEqual(asked, [
+    { panelId: 'chat', request: { key: 'c1', values: { chat: 'c1', sessionId: 'session-7', new: false }, title: 'Fix the flaky login test' } },
+    { panelId: 'chat', request: { key: 'c2', values: { chat: 'c2', sessionId: '', new: false }, title: 'Released' } },
+  ]);
 });
 
 test('a chat whose name is longer than a tab\'s title is opened on a title cut to fit', async () => {

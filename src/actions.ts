@@ -9,10 +9,11 @@ async function open(context: ActionContext, request: OpenRequest): Promise<void 
   if (!opened.ok) return opened;
 }
 
-// A chat's tab is named by the chat; one whose record cannot be read keeps the name its tab has.
-async function titleOf(context: ActionContext, chatId: string): Promise<string> {
+// A chat's tab is named by the chat and names its session; one whose record cannot be read keeps the name its tab has.
+async function requestForChat(context: ActionContext, chatId: string): Promise<OpenRequest> {
   const chat = await context.store.getJson<ChatRecord>(chatKey(chatId));
-  return chat.ok && chat.value ? chat.value.title : '';
+  const record = chat.ok ? chat.value : null;
+  return requestFor(chatId, record?.title ?? '', record?.sessionId ?? null);
 }
 
 function required(context: ActionContext, input: Record<string, unknown>, key: string): string | Failure {
@@ -36,14 +37,14 @@ export async function startChat(context: ActionContext, input: Record<string, un
   const created = await context.methods.call<CreateChatOutput>(applicationId, 'create-chat', { runtimeId, workerId, prompt, ...(title ? { title } : {}) });
   if (!created.ok) return created;
   // The chat runs whether or not a Deck has somewhere to open it, so only a fault is answered.
-  const opened = await open(context, requestFor(created.value.chatId, await titleOf(context, created.value.chatId)));
+  const opened = await open(context, await requestForChat(context, created.value.chatId));
   if (opened && !('unavailable' in opened)) return opened;
 }
 
 export async function openChat(context: ActionContext, input: Record<string, unknown>): Promise<void | Failure | Unavailable> {
   const chatId = required(context, input, 'chat');
   if (typeof chatId !== 'string') return chatId;
-  return open(context, requestFor(chatId, await titleOf(context, chatId)));
+  return open(context, await requestForChat(context, chatId));
 }
 
 export async function promptChat(context: ActionContext, input: Record<string, unknown>): Promise<void | Failure | Unavailable> {

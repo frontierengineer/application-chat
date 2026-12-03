@@ -13,12 +13,13 @@ function clipped(title: string): string {
   return title.length > MOST_TITLE ? `${title.slice(0, MOST_TITLE - 1).trimEnd()}…` : title;
 }
 
-// A Chat panel's values as they name what it shows: a chat, a session no chat runs, or neither. `new` marks a
-// chat not started yet, whose id is already chosen.
-export function fieldsOf(target: Target | null): PanelValues {
+// A Chat panel's values as they name what it shows: a chat with the session it runs on, if any, so the Sessions
+// view's Open finds its tab; a session no chat runs; or neither. `new` marks a chat not started yet, whose id is
+// already chosen.
+export function fieldsOf(target: Target | null, chatSessionId: string | null = null): PanelValues {
   if (target === null) return { chat: '', sessionId: '', new: false };
   if (target.startsWith('session:')) return { chat: '', sessionId: target.slice('session:'.length), new: false };
-  return { chat: target, sessionId: '', new: false };
+  return { chat: target, sessionId: chatSessionId ?? '', new: false };
 }
 
 // A new chat's form, as a Chat panel's values: the id the chat takes once it starts.
@@ -35,8 +36,8 @@ export function targetOfFields(values: PanelValues): Target | null {
 }
 
 // Opening a chat or a session: keyed by what it is, so a Target never holds it twice, and titled with its name.
-export function requestFor(target: Target, title: string): OpenRequest {
-  return { key: target, values: fieldsOf(target), title: clipped(title) };
+export function requestFor(target: Target, title: string, chatSessionId: string | null = null): OpenRequest {
+  return { key: target, values: fieldsOf(target, chatSessionId), title: clipped(title) };
 }
 
 // Opening a new chat's form. Its key is the id the chat takes once it starts, so the tab that asked the first

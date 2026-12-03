@@ -31,8 +31,9 @@ single target hands it another. A tab whose chat was removed closes itself,
 as does a new chat's form that is cancelled; a Chat panel a person placed
 outside every target stays, on no chat. A tab's name the deck could not keep
 is given again a moment on. A Chat
-panel keeps its values true to what it shows, so the deck keeps it and Chats
-marks the chat in front. A Chat panel a person places outside every target
+panel keeps its values true to what it shows, the chat and the session it
+runs on, so the deck keeps it, Chats marks the chat in front, and the Sessions
+view's Open finds its tab. A Chat panel a person places outside every target
 can be set, in its deck, to one chat, or to a public session no chat runs; set to none it shows the last one chosen
 in such a panel, and what is chosen in it shows in place. The actions open in
 a target of the deck shown, and say why where it has none.

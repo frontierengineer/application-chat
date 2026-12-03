@@ -141,6 +141,7 @@ export class ChatApp {
     const chatId = values['chat'];
     if (typeof chatId === 'string' && this.chats.has(chatId)) return { kind: 'chat', id: chatId };
     if (typeof chatId === 'string' && chatId !== '' && values['new'] === true) return { kind: 'new', id: chatId };
+    if (typeof chatId === 'string' && chatId !== '') return null;
     const sessionId = values['sessionId'];
     if (typeof sessionId !== 'string' || sessionId === '') return null;
     const chat = [...this.chats.values()].find((entry) => entry.sessionId === sessionId);
@@ -223,7 +224,7 @@ export class ChatApp {
     this.nameTab();
     const values = this.context.instance.values();
     if (this.selection === null && names(values) && this.followed(values) === null) return;
-    const fields = this.selection?.kind === 'new' ? fieldsOfNew(this.selection.id) : fieldsOf(targetOf(this.selection));
+    const fields = this.selection?.kind === 'new' ? fieldsOfNew(this.selection.id) : fieldsOf(targetOf(this.selection), this.chatSessionOf(this.selection));
     if ((values.chat ?? '') === fields.chat && (values.sessionId ?? '') === fields.sessionId && (values.new ?? false) === fields.new) return;
     void this.context.panel.setValues(fields);
   }
@@ -257,6 +258,10 @@ export class ChatApp {
     this.display(null);
   }
 
+  private chatSessionOf(selection: Selection): string | null {
+    return selection?.kind === 'chat' ? this.chats.get(selection.id)?.sessionId ?? null : null;
+  }
+
   private titleOf(selection: Selection): string {
     if (selection?.kind === 'chat') return this.chats.get(selection.id)?.title ?? '';
     if (selection?.kind === 'session') {
@@ -268,7 +273,7 @@ export class ChatApp {
 
   private requestOf(selection: Exclude<Selection, null>): OpenRequest | Promise<OpenRequest> {
     if (selection.kind === 'new') return requestForNew(this.context, this.t('new.heading'));
-    return requestFor(targetOf(selection) ?? '', this.titleOf(selection));
+    return requestFor(targetOf(selection) ?? '', this.titleOf(selection), this.chatSessionOf(selection));
   }
 
   private queueRedraw(): void {
@@ -512,7 +517,7 @@ export class ChatApp {
         return;
       }
       this.conversation?.update(handle);
-      this.nameTab();
+      this.announce();
     } else if (this.selection?.kind === 'new' && this.chats.has(this.selection.id) && !this.pending.has(`chat:${this.selection.id}`)) {
       // The chat this form was to start was started from another view of the same tab.
       this.display({ kind: 'chat', id: this.selection.id });

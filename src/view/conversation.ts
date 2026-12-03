@@ -30,6 +30,8 @@ const TRANSCRIPT_LABELS = [
   'mode', 'modeChanged', 'commands', 'context', 'created', 'noOutput', 'seconds', 'pending', 'in_progress', 'completed', 'failed',
   'cancelled', 'max_tokens', 'max_turn_requests', 'refusal', 'turnFailed', 'error', 'warning', 'diffApproximate', 'image', 'audio',
   'kind_read', 'kind_edit', 'kind_delete', 'kind_move', 'kind_search', 'kind_execute', 'kind_think', 'kind_fetch', 'kind_switch_mode', 'kind_other',
+  'info_thought', 'info_tool', 'info_raw', 'info_copy', 'info_copyMessage', 'info_location', 'info_link', 'info_attachment',
+  'info_commands', 'info_command', 'info_mode', 'info_usage',
 ] as const;
 
 export function transcriptLabels(t: (token: string) => string): Record<string, string> {

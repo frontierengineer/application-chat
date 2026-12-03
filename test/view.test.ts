@@ -96,6 +96,7 @@ async function open(layout: 'deck' | 'deck-single' | 'deck-touch' | 'compact' | 
 
 const tabs = (page: Page) => page.evaluate<Tab[]>('window.deck.tabs()');
 const openedIn = (page: Page) => page.evaluate<Opened[]>('window.deck.opened');
+const chatInstanceValues = (page: Page) => page.evaluate<Record<string, unknown>>("window.deck.instances.find((instance) => instance.panelId === 'chat').values");
 const chatIdOf = (page: Page, title: string) => page.evaluate<string>(`(async () => { for (const key of (await window.installation.store.list('chats/')).value) { const chat = (await window.installation.store.getJson(key)).value; if (chat.title === ${JSON.stringify(title)}) return chat.id; } return ''; })()`);
 
 // Starts a chat from the new chat's form in front, and lets its agent answer.
@@ -152,6 +153,9 @@ test('a first chat starts from one prompt, streams its turn, queues, cancels, sw
   assert.equal(await page.locator('[data-part="plan"]').count(), 1);
   await page.locator('[data-part="tool"][data-kind="edit"] [data-part="diff-line"][data-sign="add"]').first().waitFor();
   assert.equal(await page.locator('[data-part="thought"]').count(), 1, 'the thought is a disclosure');
+  assert.deepEqual(await page.locator('frontier-transcript button, frontier-transcript summary, frontier-transcript a[href]').evaluateAll((controls) => controls.filter((control) => (control.getAttribute('data-info') ?? '') === '' || (control.getAttribute('data-info-title') ?? '') === '').map((control) => control.outerHTML.slice(0, 80))), [], 'each control in the transcript says its own info, not the conversation\'s');
+  assert.deepEqual([await page.locator('[data-part="tool"][data-kind="edit"] summary').first().getAttribute('data-info-title'), await page.locator('[data-part="tool"][data-kind="edit"] summary').first().getAttribute('data-info')], ['Edit', 'A tool the agent used and how it went; press it to show or hide what it did.']);
+  assert.equal(await page.locator('[data-part="thought"] summary').getAttribute('data-info'), 'What the agent thought before it answered; press it to show or hide it.');
   await shot(page, 'deck-streaming');
 
   await page.getByLabel('Prompt', { exact: true }).fill('Also run the whole suite');
@@ -205,10 +209,14 @@ test('a first chat starts from one prompt, streams its turn, queues, cancels, sw
   await said(page, 'the More menu open');
   await page.getByRole('menuitem', { name: 'Release', exact: true }).click();
   await page.getByText('Its agent is stopped and its workspace slot is free.', { exact: false }).waitFor();
+  await eventually(async () => (await chatInstanceValues(page)).sessionId === '', 'the tab to name no session once its chat\'s is released');
   assert.equal(await page.locator('.chat-list frontier-badge').first().textContent(), 'Released');
   await page.getByLabel('Prompt', { exact: true }).fill('Carry on where you stopped');
   await page.getByLabel('Prompt', { exact: true }).press('Enter');
   await eventually(async () => (await page.locator('.chat-list frontier-badge').first().textContent()) === 'Running', 'the chat to resume');
+  const resumedSession = await page.evaluate<string>("(async () => { for (const key of (await window.installation.store.list('chats/')).value) { const chat = (await window.installation.store.getJson(key)).value; if (chat.title === 'Fix the flaky login test') return chat.sessionId; } return ''; })()");
+  assert.notEqual(resumedSession, 'session-1', 'the chat resumed on a session of its own');
+  await eventually(async () => (await chatInstanceValues(page)).sessionId === resumedSession, 'the tab to name the session its chat resumed on');
   const options = await page.evaluate<{ agentSessionId?: string }[]>('window.installation.createOptions');
   assert.equal(options[1]?.agentSessionId, 'agent-session-1');
   await page.evaluate("window.stream('Resumed, and the suite passes.')");
@@ -431,7 +439,7 @@ test('a chat pressed in Chats opens as a tab named by the chat; pressed again it
   const login = await chatIdOf(page, 'Fix the flaky login test');
   assert.equal(login, asked.key, 'the chat takes the id its tab was opened on');
   await eventually(async () => JSON.stringify(await tabs(page)) === JSON.stringify([{ panelId: 'chat', key: login, title: 'Fix the flaky login test', front: true }]), 'the tab to be named by the chat it started');
-  assert.deepEqual(await page.evaluate<Record<string, unknown>>("window.deck.instances.find((instance) => instance.panelId === 'chat').values"), { chat: login, sessionId: '', new: false });
+  await eventually(async () => JSON.stringify(await chatInstanceValues(page)) === JSON.stringify({ chat: login, sessionId: 'session-1', new: false }), 'the tab to declare its chat and the chat\'s session');
   await eventually(async () => (await page.locator('.chat-list button.entry[aria-current="true"] .entry-title').textContent().catch(() => null)) === 'Fix the flaky login test', 'Chats to mark the chat in front');
 
   await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).click();
@@ -447,7 +455,7 @@ test('a chat pressed in Chats opens as a tab named by the chat; pressed again it
   await page.locator('.conversation-header h2', { hasText: 'Fix the flaky login test' }).waitFor();
   const pressed = (await openedIn(page)).at(-1)!;
   assert.deepEqual({ panelId: pressed.panelId, key: pressed.key, values: pressed.values, title: pressed.title, created: pressed.answer.value?.created },
-    { panelId: 'chat', key: login, values: { chat: login, sessionId: '', new: false }, title: 'Fix the flaky login test', created: false }, 'a chat opens keyed by its id and titled with its name, and the tab already on it comes forward');
+    { panelId: 'chat', key: login, values: { chat: login, sessionId: 'session-1', new: false }, title: 'Fix the flaky login test', created: false }, 'a chat opens keyed by its id, naming its session, and titled with its name, and the tab already on it comes forward');
   assert.deepEqual((await tabs(page)).map((tab) => [tab.key, tab.front]), [[login, true], [build, false]]);
   await eventually(async () => (await entries.nth(1).getAttribute('aria-current')) === 'true' && (await entries.nth(0).getAttribute('aria-current')) === null, 'Chats to mark the chat whose tab is in front');
   await shot(page, 'deck-tabs');
@@ -534,7 +542,7 @@ test('in a single Target what is pressed takes the place of what shows, in the o
   const sessionId = await page.evaluate<string>(`(async () => (await window.installation.store.getJson('chats/' + ${JSON.stringify(build)})).value.sessionId)()`);
   await page.evaluate(`window.setPanelValues({ chat: '', sessionId: ${JSON.stringify(sessionId)} })`);
   await page.locator('.conversation-header h2', { hasText: 'Explain the build' }).waitFor();
-  await eventually(async () => JSON.stringify(await page.evaluate("window.deck.instances.find((instance) => instance.panelId === 'chat').values")) === JSON.stringify({ chat: build, sessionId: '', new: false }), 'a session set by its id to show as the chat that runs it, named so in the values');
+  await eventually(async () => JSON.stringify(await page.evaluate("window.deck.instances.find((instance) => instance.panelId === 'chat').values")) === JSON.stringify({ chat: build, sessionId, new: false }), 'a session set by its id to show as the chat that runs it, named so in the values with its session');
   await page.close();
 });
 
