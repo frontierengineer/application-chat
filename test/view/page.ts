@@ -55,7 +55,7 @@ const deck = {
   // What the Target's row of tabs says.
   tabs: () => deck.instances.filter((instance) => instance.targetId !== '').map(({ panelId, key, title, front }) => ({ panelId, key, title: title || panelTitles[panelId], front })),
 };
-const panelTitles: Record<string, string> = { chats: 'Chats', chat: 'Chat', 'chat-compact': 'Compact chat' };
+const panelTitles: Record<string, string> = { chats: 'Chats', chat: 'Chat', 'chat-compact': 'Compact chat', file: 'File' };
 const listed = () => deck.instances.map(({ instanceId, panelId, values, front, key, title, targetId }) => ({ instanceId, panelId, values: { ...values }, front, key, title: title || panelTitles[panelId], targetId, targetMode: targetId === '' ? '' : deck.mode ?? '' }));
 const changed = () => { const panels = listed(); for (const watcher of deck.changeWatchers) watcher(panels); };
 const hand = (instance: Instance, values: Values) => {
@@ -75,7 +75,7 @@ const bring = (instance: Instance) => {
   arrange();
 };
 
-function mount(type: SurfaceType, panelId: 'chats' | 'chat' | 'chat-compact', place: { values?: Values; key?: string; title?: string; targetId?: string } = {}): Instance {
+function mount(type: SurfaceType, panelId: 'chats' | 'chat' | 'chat-compact' | 'file', place: { values?: Values; key?: string; title?: string; targetId?: string } = {}): Instance {
   deck.minted += 1;
   const self: Instance = { instanceId: `instance-${deck.minted}`, panelId, values: { ...place.values }, front: true, key: place.key ?? '', title: place.title ?? '', targetId: place.targetId ?? '', heard: [], root: null };
   deck.instances.push(self);
@@ -89,7 +89,7 @@ function mount(type: SurfaceType, panelId: 'chats' | 'chat' | 'chat-compact', pl
 
 async function openPanel(type: SurfaceType, panelId: string, request: { key: string; values?: Values; title?: string }): Promise<unknown> {
   const answer = ((): unknown => {
-    if (panelId !== 'chat' && panelId !== 'chat-compact') return { ok: false, retriable: false, field: 'panelId', message: `Chat offers no Panel called ${panelId}.` };
+    if (panelId !== 'chat' && panelId !== 'chat-compact' && panelId !== 'file') return { ok: false, retriable: false, field: 'panelId', message: `Chat offers no Panel called ${panelId}.` };
     if (typeof request.key !== 'string' || request.key === '' || request.key.length > 200) return { ok: false, retriable: false, field: 'key', message: 'A Panel opens on a key of 1 to 200 characters.' };
     if ((request.title ?? '').length > 120) return { ok: false, retriable: false, field: 'title', message: 'A title is at most 120 characters.' };
     if (panelId === 'chat' && type === 'touch') return { ok: false, unavailable: true, message: 'Chat needs a keyboard, and this Surface has none.' };
@@ -113,7 +113,7 @@ async function openPanel(type: SurfaceType, panelId: string, request: { key: str
       for (const gone of there) gone.root?.remove();
       deck.instances = deck.instances.filter((instance) => instance.targetId !== TARGET);
     }
-    const placed = mount(type, panelId, { values: request.values ?? {}, key: request.key, title: request.title ?? '', targetId: TARGET });
+    const placed = mount(type, panelId as 'chat' | 'chat-compact' | 'file', { values: request.values ?? {}, key: request.key, title: request.title ?? '', targetId: TARGET });
     return { ok: true, value: { instanceId: placed.instanceId, targetId: TARGET, created: true } };
   })();
   deck.opened.push({ panelId, key: request.key, values: request.values ?? null, title: request.title ?? '', answer });

@@ -48,6 +48,19 @@
           { "type": "select", "key": "chat", "label": "Chat", "description": "The chat this panel shows. Empty shows the last one you chose in a panel placed like this one.", "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "chats" }, "noneLabel": "The last one chosen", "emptyHint": "There are no chats yet." },
           { "type": "select", "key": "sessionId", "label": "Session", "description": "The session this panel opens on, where no chat is chosen above; a session a chat runs shows as that chat. A panel showing a chat keeps its session here, so the Sessions view finds it.", "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "sessions" }, "noneLabel": "None", "emptyHint": "There are no sessions yet." }
         ]
+      },
+      {
+        "id": "file",
+        "title": "File",
+        "description": "A file an agent named in a chat, read-only, at the line it named, as the chat's workspace holds it. Opens when a file in a chat's conversation is pressed, its tab named by the file's path.",
+        "icon": [{ "d": "M6 3h8l4 4v14H6z", "kind": "outline" }, { "d": "M14 3v4h4", "kind": "outline" }, { "d": "M9 13h6M9 17h6", "kind": "outline" }],
+        "minWidth": 240,
+        "minHeight": 160,
+        "fields": [
+          { "type": "select", "key": "sessionId", "label": "Session", "description": "The session whose workspace holds the file. A session a chat runs shows as that chat.", "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "sessions" }, "noneLabel": "None", "emptyHint": "There are no sessions yet." },
+          { "type": "text", "key": "path", "label": "File", "description": "The file's path in the session's workspace, or its absolute path on the session's worker." },
+          { "type": "number", "key": "line", "label": "Line", "description": "The line shown first, from 1; empty shows the file from its top." }
+        ]
       }
     ],
     "actions": [

@@ -1,4 +1,4 @@
-import type { DeckPanel, OpenRequest, OpenedPanel, PanelContext, PanelValues, Result, Subscription, SurfaceContext } from '../../application';
+import type { DeckPanel, OpenRequest, OpenedPanel, PanelContext, PanelValues, Result, Session, Subscription, SurfaceContext } from '../../application';
 import { newId } from './shared.ts';
 
 // What a Chat panel shows and is opened on: a chat by its id, or another session as `session:` and its id.
@@ -8,6 +8,7 @@ export type Target = string;
 export type ChatPanelId = 'chat' | 'chat-compact';
 
 const MOST_TITLE = 120;
+const MOST_KEY = 200;
 
 function clipped(title: string): string {
   return title.length > MOST_TITLE ? `${title.slice(0, MOST_TITLE - 1).trimEnd()}…` : title;
@@ -76,4 +77,48 @@ export function onChatShown(context: PanelContext, handler: (target: Target | nu
     if (panels.ok) handler(pick(panels.value));
   });
   return context.panels.onChange((panels) => handler(pick(panels)));
+}
+
+// What a File panel shows: a file of a session's workspace, by its workspace-relative path, or by the path the agent
+// named where that is outside the workspace; and the line to show, or none.
+export interface FileShown { sessionId: string; path: string; line: number | null }
+
+export function fileOfFields(values: PanelValues): FileShown | null {
+  const { sessionId, path, line } = values;
+  if (typeof sessionId !== 'string' || sessionId === '' || typeof path !== 'string' || path === '') return null;
+  return { sessionId, path, line: typeof line === 'number' && Number.isInteger(line) && line >= 1 ? line : null };
+}
+
+// A path keeps its end, where its file's name is, when it is cut to fit.
+function tail(text: string, most: number): string {
+  return text.length > most ? `…${text.slice(text.length - most + 1)}` : text;
+}
+
+// A File panel's tab is named by its file's path.
+export function fileTitle(path: string): string {
+  return tail(path, MOST_TITLE);
+}
+
+// Opening a file: keyed by its session and its path, so a Target never holds it twice, and named by its path.
+export function requestForFile(file: FileShown): OpenRequest {
+  const key = `${file.sessionId}:${file.path}`;
+  return { key: key.length > MOST_KEY ? `${file.sessionId}:${tail(file.path, MOST_KEY - file.sessionId.length - 1)}` : key, values: { ...file }, title: fileTitle(file.path) };
+}
+
+// A path the agent named, as its workspace names it: its directory listed by the path given answers that directory's
+// workspace-relative path. Null where the session has no workspace or the path lies outside it.
+async function inWorkspace(session: Session, path: string): Promise<string | null> {
+  if (session.workspace === null) return null;
+  const cut = path.lastIndexOf('/');
+  const name = path.slice(cut + 1);
+  if (name === '') return null;
+  const listed = await session.workspace.files.list({ path: cut < 0 ? '' : path.slice(0, cut) || '/' });
+  if (!listed.ok) return null;
+  return listed.value.path === '' ? name : `${listed.value.path}/${name}`;
+}
+
+// From a Chat panel: opens a file the agent named in the File panel, in a Target of the Deck, beside the chat.
+export async function openFile(context: SurfaceContext, session: Session, path: string, line: number | null): Promise<Result<OpenedPanel>> {
+  const relative = await inWorkspace(session, path);
+  return context.panels.open('file', requestForFile({ sessionId: session.id, path: relative ?? path, line }));
 }

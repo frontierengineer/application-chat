@@ -7,7 +7,7 @@ import type {
   Session,
   Worker,
 } from '../../../application';
-import { type Target, fieldsOf, fieldsOfNew, inTarget, onChatShown, openInChat, requestFor, requestForNew } from '../link.ts';
+import { type Target, fieldsOf, fieldsOfNew, inTarget, onChatShown, openFile, openInChat, requestFor, requestForNew } from '../link.ts';
 import { type ChatPrompt, type ChatRecord, type PromptChatOutput, SEEN_MILLISECONDS, applicationId, chatKey, newId, seenKey } from '../shared.ts';
 import { failure, text } from '../text.ts';
 import { type ChatHandle, Conversation, type ConversationHost, type Width } from './conversation.ts';
@@ -418,6 +418,7 @@ export class ChatApp {
         const answer = await this.context.modals.confirm({ title, message, confirmLabel: label, danger: true });
         return answer.ok && answer.value === true;
       },
+      openFile: (session, path, line) => openFile(this.context, session, path, line),
     };
   }
 

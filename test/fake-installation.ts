@@ -34,6 +34,50 @@ function listeners<T>() {
 
 const notFound = (message: string): Failure => ({ ok: false, message, retriable: false });
 
+// A file in a workspace's directory: its text, or null where it is not text, and its whole size where only its first
+// part is read.
+export type FakeFile = string | { text: string | null; sizeBytes: number };
+const READ_LIMIT = 1024 * 1024;
+
+// A workspace's files as its worker reads them: by a workspace-relative path, or an absolute one inside its
+// directory, every other path refused; what is answered names the file by its workspace-relative path.
+function fakeFiles(installation: FakeInstallation) {
+  const ok = <T>(value: T): Result<T> => ({ ok: true, value });
+  const scoped = (path: string): string | null => {
+    const directory = installation.slotDirectory;
+    if (path.startsWith('/') && path !== directory && !path.startsWith(`${directory}/`)) return null;
+    const relative = path.startsWith('/') ? path.slice(directory.length) : path;
+    const segments: string[] = [];
+    for (const segment of relative.split('/')) {
+      if (segment === '' || segment === '.') continue;
+      if (segment !== '..') segments.push(segment);
+      else if (segments.pop() === undefined) return null;
+    }
+    return segments.join('/');
+  };
+  const outside = (path: string): Failure => notFound(`the path ${path} is outside the Workspace's directory`);
+  return {
+    async list(input: { path: string }) {
+      const directory = scoped(input.path);
+      if (directory === null) return outside(input.path);
+      const under = Object.keys(installation.slotFiles).filter((file) => directory === '' || file.startsWith(`${directory}/`)).map((file) => (directory === '' ? file : file.slice(directory.length + 1)));
+      if (directory !== '' && under.length === 0) return notFound(`nothing is at ${directory}`);
+      const names = [...new Set(under.map((file) => file.split('/')[0]!))].sort();
+      return ok({ path: directory, entries: names.map((name) => ({ name, kind: under.includes(name) ? 'file' : 'directory', sizeBytes: null, modifiedAt: 0, symlinkTarget: null })), truncated: false, totalEntries: names.length });
+    },
+    async read(input: { path: string }) {
+      installation.reads.push(input.path);
+      const path = scoped(input.path);
+      if (path === null) return outside(input.path);
+      const file = installation.slotFiles[path];
+      if (file === undefined) return notFound(`nothing is at ${path}`);
+      const text = typeof file === 'string' ? file : file.text;
+      const sizeBytes = typeof file === 'string' ? new TextEncoder().encode(file).length : file.sizeBytes;
+      return ok({ path, data: new TextEncoder().encode(text ?? ''), text, sizeBytes, lines: text === null ? null : text.split('\n').length, modifiedAt: 0, truncatedAt: sizeBytes > READ_LIMIT ? READ_LIMIT : null });
+    },
+  };
+}
+
 export class FakeStore {
   private readonly entries = new Map<string, { value: unknown; revision: string }>();
   private counter = 0;
@@ -120,7 +164,7 @@ export class FakeSession {
     this.runtimeId = options.runtimeId;
     this.workerId = options.workerId;
     this.createdAt = installation.now();
-    this.workspace = options.workspaceId ? { workspaceId: options.workspaceId, files: {} } : null;
+    this.workspace = options.workspaceId ? { workspaceId: options.workspaceId, files: fakeFiles(installation) } : null;
     this.agentId = options.agentSessionId ?? `agent-${id}`;
   }
 
@@ -273,6 +317,10 @@ export class FakeInstallation {
   readonly runtimeChanges = listeners<{ id: string; kind: 'added' | 'changed' | 'removed' }>();
   readonly workerChanges = listeners<{ id: string; kind: 'added' | 'changed' | 'removed' }>();
   host: HostRegistration | null = null;
+  // Where every workspace's directory is on its worker, what it holds, and each path a read asked for.
+  slotDirectory = '/repo';
+  slotFiles: Record<string, FakeFile> = {};
+  readonly reads: string[] = [];
 
   now(): number {
     this.clock += 1000;

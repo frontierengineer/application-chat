@@ -6,14 +6,15 @@ Applications, written against Frontier's Application Interface
 
 ## What it does
 
-Chat contributes three **panels** a person places in a deck. **Chats** lists
+Chat contributes four **panels** a person places in a deck. **Chats** lists
 the chats and the other public sessions, to find one by its words and start a
 new one; it fits 240 by 320. It opens what is pressed in it, so it is never
 itself in a target, the area of a deck a person marks for what opens. **Chat**
 shows one chat, its conversation and composer; it needs a keyboard and at
 least 320 by 360 pixels, so a phone with a keyboard shows it. **Compact chat**
 shows the list or one chat, with targets sized for a finger; it fits 320 by
-400 and works by touch.
+400 and works by touch. **File** shows a file of a chat's workspace,
+read-only; it fits 240 by 160 and works by touch.
 
 A chat pressed in Chats opens in a target of the same deck, keyed by the
 chat's id and titled with its name. In a multi target it is a tab: the tab
@@ -37,6 +38,18 @@ view's Open finds its tab. A Chat panel a person places outside every target
 can be set, in its deck, to one chat, or to a public session no chat runs; set to none it shows the last one chosen
 in such a panel, and what is chosen in it shows in place. The actions open in
 a target of the deck shown, and say why where it has none.
+
+A file the agent named in a chat's conversation, a tool's location, an
+edit's file or an attachment, opens when pressed in the File panel, in a
+target of the same deck, beside the chat. It is keyed by the chat's session
+and the file's path in its workspace, and named by that path, so pressing the
+same file again brings its tab forward and moves it to the line pressed. The
+path the agent named, absolute on its worker, is read through the session's
+workspace, which answers it by its path there. The file shows read-only at
+the line named, with a Reload that reads it again. A file outside the
+workspace, a chat with no workspace, a file that is not text and one cut at
+its first mebibyte are each said in the panel; a released chat says, in the
+conversation, to resume it first.
 
 The **Chats + Conversation** deck preset places Chats beside a multi target
 named Chat, which starts empty.
@@ -105,8 +118,8 @@ source lists the chats for their inputs.
 | `contributions.json` | The Application as data. |
 | `host.ts`, `src/host/chats.ts` | The methods. |
 | `surface.ts`, `src/actions.ts` | The surface registration and its actions. |
-| `src/link.ts` | How a chat is opened in a target of the deck, on which key, values and title, and how Chats learns what the Chat panels show. |
-| `src/view/` | The panels: the list, the new chat form, the conversation and the composer. |
+| `src/link.ts` | How a chat, and a file the agent named, is opened in a target of the deck, on which key, values and title, and how Chats learns what the Chat panels show. |
+| `src/view/` | The panels: the list, the new chat form, the conversation and the composer, and a file the agent named. |
 | `src/shared.ts` | The chat record and the methods' input and output. |
 | `translations.json` | Every word a person reads, by token. |
 | `test/` | Unit tests of the methods and the prompt's attachments, and browser tests of the views. |

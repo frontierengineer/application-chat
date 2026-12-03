@@ -1,12 +1,14 @@
 import type { SurfaceRegistration } from '../application';
 import { listChatChoices, listSessionChoices, newChat, openChat, promptChat, releaseChat, startChat } from './src/actions.ts';
 import { mountChat } from './src/view/app.ts';
+import { mountFile } from './src/view/file.ts';
 
 export const registration = {
   panels: {
     chats: { mount: (context) => mountChat(context, 'list') },
     chat: { mount: (context) => mountChat(context, 'conversation') },
     'chat-compact': { mount: (context) => mountChat(context, 'compact') },
+    file: { mount: (context) => mountFile(context) },
   },
   actions: {
     'new-chat': { run: (context) => newChat(context) },

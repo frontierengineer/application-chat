@@ -35,12 +35,16 @@ type Locator = {
   inputValue(): Promise<string>;
   allTextContents(): Promise<string[]>;
   evaluateAll<T>(code: (elements: Element[]) => T): Promise<T>;
+  evaluate<T>(code: (element: Element) => T): Promise<T>;
+  filter(options: { has: Locator }): Locator;
+  getByText(text: string | RegExp, options?: Record<string, unknown>): Locator;
   isVisible(): Promise<boolean>;
   isDisabled(): Promise<boolean>;
   selectOption(value: string | { label: string }): Promise<unknown>;
   setInputFiles(files: { name: string; mimeType: string; buffer: Buffer }[]): Promise<void>;
   waitFor(options?: { state?: string; timeout?: number }): Promise<void>;
   first(): Locator;
+  last(): Locator;
   nth(index: number): Locator;
   locator(selector: string): Locator;
   getByRole(role: string, options?: Record<string, unknown>): Locator;
@@ -569,5 +573,104 @@ test('with no Target in its Deck, a Chat panel a person placed shows what is cho
   assert.deepEqual(await openedIn(page), [], 'a panel outside every Target opens nothing');
   assert.equal(await page.evaluate<number>('window.deck.instances.length'), 1);
   assert.deepEqual(await page.evaluate<string[]>('window.deck.titled.map((each) => each.title)'), ['', 'New chat', 'Check on the nightly build', '', 'Check on the nightly build'], 'its tab says what it shows, and its panel\'s title while it shows its list');
+  await page.close();
+});
+
+// A chat started in a new workspace on the Laptop, whose agent read and edited the login test.
+async function chatInWorkspace(page: Page): Promise<void> {
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  await page.getByText('Options').click();
+  await page.getByLabel('New workspace', { exact: true }).check();
+  await page.getByLabel('Name', { exact: true }).fill('fix-login');
+  await page.getByLabel('Prompt', { exact: true }).fill('Fix the flaky login test');
+  await page.getByRole('button', { name: 'Start chat' }).click();
+  await page.locator('[data-part="user"]').first().waitFor();
+  await page.evaluate("window.stream('Done.')");
+  await page.evaluate('window.finish()');
+  await page.locator('[data-part="tool"][data-kind="edit"] [data-part="location"]').first().waitFor();
+}
+
+const LOGIN_TEST = Array.from({ length: 40 }, (_, at) => `line ${at + 1} of the login test`).join('\n');
+const FILES = `window.installation.slotFiles = ${JSON.stringify({ 'test/login.test.ts': LOGIN_TEST, 'docs/big.log': { text: 'the first mebibyte', sizeBytes: 3 * 1024 * 1024 }, 'assets/logo.png': { text: null, sizeBytes: 2048 } })};`;
+const fileTab = (page: Page) => page.locator('.file-view');
+const editorOf = (page: Page) => page.locator('.file-view frontier-editor');
+// The agent reads a file, naming it with the line it read from, or none.
+const nameFile = (page: Page, path: string, line: number | null = null) => page.evaluate(`(() => { const session = [...window.installation.sessionMap.values()].at(-1); session.emit({ type: 'tool_call', callId: 'named-' + ${JSON.stringify(`${path}:${line}`)}, name: 'Read', input: {}, partial: false, toolKind: 'read', status: 'completed', locations: [{ path: ${JSON.stringify(path)}, line: ${JSON.stringify(line)} }], content: [], timestamp: Date.now() }); })()`);
+// A person opens the last card that names the file at that line, if it is closed, and presses the file.
+const pressNamed = async (page: Page, path: string, line: number | null = null): Promise<void> => {
+  const named = `[data-part="location"][title="${line === null ? path : `${path}:${line}`}"]`;
+  await page.locator(named).first().waitFor({ state: 'attached' });
+  const card = page.locator('[data-part="tool"]').filter({ has: page.locator(named) }).last();
+  if ((await card.locator('details').first().getAttribute('open')) === null) await card.locator('summary').first().click();
+  await card.locator(named).click();
+};
+
+test('a file the agent named opens, when pressed, read-only in a File tab beside the chat, at its line, named by its path in the workspace', {}, async () => {
+  const page = await open('deck', undefined, FILES);
+  await chatInWorkspace(page);
+  const sessionId = await page.evaluate<string>('[...window.installation.sessionMap.keys()].at(-1)');
+  await nameFile(page, '/repo/test/login.test.ts', 12);
+  await pressNamed(page, '/repo/test/login.test.ts', 12);
+  await fileTab(page).waitFor();
+  const opened = (await openedIn(page)).at(-1)!;
+  assert.deepEqual({ panelId: opened.panelId, key: opened.key, values: opened.values, title: opened.title }, { panelId: 'file', key: `${sessionId}:test/login.test.ts`, values: { sessionId, path: 'test/login.test.ts', line: 12 }, title: 'test/login.test.ts' }, 'the File tab is keyed and named by the workspace-relative path, read from the absolute one the agent named');
+  assert.deepEqual((await tabs(page)).map(({ panelId, title, front }) => `${panelId}:${title}:${front}`), [`chat:Fix the flaky login test:false`, 'file:test/login.test.ts:true'], 'it opens as a tab of the Target, beside the chat');
+  await eventually(async () => (await editorOf(page).count()) === 1 && (await editorOf(page).evaluate((editor) => (editor as HTMLElement & { value: string }).value)) === LOGIN_TEST, 'the file to show');
+  assert.deepEqual(await editorOf(page).evaluate((editor) => [editor.hasAttribute('readonly'), editor.getAttribute('line'), editor.getAttribute('path')]), [true, '12', 'test/login.test.ts'], 'read-only, at the line named, coloured by its path');
+  assert.equal(await page.locator('.file-view textarea').evaluate((area) => (area as HTMLTextAreaElement).value.slice(0, (area as HTMLTextAreaElement).selectionStart).split('\n').length), 12, 'the cursor is on that line');
+  assert.deepEqual(await page.evaluate<string[]>('window.installation.reads'), ['test/login.test.ts'], 'the file is read once, by its path in the workspace');
+  await shot(page, 'deck-file');
+
+  await page.evaluate("window.pressTab('Fix the flaky login test')");
+  await page.evaluate(`window.installation.slotFiles['test/login.test.ts'] = 'edited by the agent'`);
+  await pressNamed(page, '/repo/test/login.test.ts');
+  await eventually(async () => (await tabs(page)).find((tab) => tab.panelId === 'file')?.front === true, 'the File tab to come forward');
+  assert.equal((await tabs(page)).length, 2, 'the same file pressed again brings its tab forward, with no second one');
+  await eventually(async () => (await editorOf(page).getAttribute('line')) === null, 'the tab to take the line pressed: none');
+  await eventually(async () => (await editorOf(page).evaluate((editor) => (editor as HTMLElement & { value: string }).value)) === 'edited by the agent', 'the file pressed again to be read again, as the agent left it');
+
+  await page.evaluate(`window.installation.slotFiles['test/login.test.ts'] = 'rewritten'`);
+  await page.locator('.file-view').getByRole('button', { name: 'Reload' }).click();
+  await eventually(async () => (await editorOf(page).evaluate((editor) => (editor as HTMLElement & { value: string }).value)) === 'rewritten', 'Reload to read the file again');
+  await page.close();
+});
+
+test('a File tab says where a file cannot be shown: outside the workspace, in a chat with none, cut at its first mebibyte, or not text; and a Deck with no Target says why nothing opened', {}, async () => {
+  const page = await open('deck', undefined, FILES);
+  await chatInWorkspace(page);
+  await nameFile(page, '/etc/hosts');
+  await pressNamed(page, '/etc/hosts');
+  await page.locator('.file-view').getByText('This file is outside the chat\'s workspace, so it is not shown here.').waitFor();
+  assert.equal((await tabs(page)).at(-1)?.title, '/etc/hosts', 'a file outside the workspace is named by the path the agent gave');
+  assert.equal(await editorOf(page).count(), 0);
+  assert.equal(await page.locator('.file-view').getByRole('button', { name: 'Reload' }).count(), 0, 'a file outside the workspace offers nothing to read again');
+  await shot(page, 'deck-file-outside');
+
+  await page.evaluate("window.pressTab('Fix the flaky login test')");
+  await nameFile(page, '/repo/docs/big.log');
+  await pressNamed(page, '/repo/docs/big.log');
+  await page.locator('.file-view').getByText('Shows the first 1 MB of 3 MB.').waitFor();
+  assert.equal(await editorOf(page).evaluate((editor) => (editor as HTMLElement & { value: string }).value), 'the first mebibyte');
+
+  await page.evaluate("window.pressTab('Fix the flaky login test')");
+  await nameFile(page, '/repo/assets/logo.png');
+  await pressNamed(page, '/repo/assets/logo.png');
+  await page.locator('.file-view').getByText('This file is not text, so it is not shown here.').waitFor();
+  await said(page, 'a file that is not text');
+
+  await page.evaluate("window.pressTab('Fix the flaky login test')");
+  await page.evaluate('window.deck.mode = null');
+  await pressNamed(page, '/repo/test/login.test.ts');
+  await page.getByText('This Deck has no Target for Chat to open in.').waitFor();
+  await page.close();
+});
+
+test('in a chat with no workspace, a file the agent named opens on a File tab that says the chat has none', {}, async () => {
+  const page = await open('deck', undefined, FILES);
+  await startChat(page, 'Look around');
+  await pressNamed(page, '/repo/test/login.test.ts');
+  await page.locator('.file-view').getByText('This chat has no workspace, so the files the agent named are not shown here.').waitFor();
+  assert.equal((await tabs(page)).at(-1)?.title, '/repo/test/login.test.ts');
+  await said(page, 'a chat with no workspace');
   await page.close();
 });

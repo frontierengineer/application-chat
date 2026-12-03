@@ -86,6 +86,13 @@ frontier-badge[data-state="running"]::before { animation: chat-pulse var(--chat-
 .new-chat legend { font-weight: 600; font-size: var(--frontier-font-size-small); padding: 0; margin-block-end: var(--frontier-space-1); }
 .new-chat legend .field-label { display: inline-flex; }
 
+/* A file the agent named: its path, then the file, read-only, filling the rest. */
+.file-view { block-size: 100vh; display: flex; flex-direction: column; }
+.file-view > * { flex: 1; min-block-size: 0; }
+.file-path { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-view frontier-editor { flex: 1; min-block-size: 0; }
+.file-cut, .file-message { margin: 0; padding: var(--frontier-space-2) var(--frontier-space-3); color: var(--frontier-color-text-muted); font-size: var(--frontier-font-size-small); }
+
 /* The compact panel is touched: controls grow to a finger's size. */
 .compact button:not(.entry), .compact select, .compact input, .compact summary { min-block-size: 44px; }
 .compact .composer { inline-size: calc(100% - 2 * var(--frontier-space-3)); margin-block-end: var(--frontier-space-3); }

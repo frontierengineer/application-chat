@@ -69,6 +69,8 @@ export interface ConversationHost extends ViewEnvironment {
   width(): Width;
   setWidth(width: Width): void;
   confirm(title: string, message: string, label: string): Promise<boolean>;
+  // Opens a file the agent named, in the File panel beside the chat.
+  openFile(session: Session, path: string, line: number | null): Promise<Result<unknown>>;
 }
 
 export type Width = 'column' | 'fill';
@@ -233,6 +235,10 @@ export class Conversation {
     this.transcript.addEventListener('frontier-copy', (event) => void this.host.copy((event as CustomEvent<{ text: string }>).detail.text));
     this.transcript.addEventListener('frontier-link', (event) => {
       window.open((event as CustomEvent<{ href: string }>).detail.href, '_blank', 'noopener,noreferrer');
+    });
+    this.transcript.addEventListener('frontier-open', (event) => {
+      const { path, line } = (event as CustomEvent<{ path: string; line: number | null }>).detail;
+      void this.openFile(path, line);
     });
     this.transcript.addEventListener('frontier-command', (event) => {
       const name = (event as CustomEvent<{ name: string }>).detail.name;
@@ -614,6 +620,17 @@ export class Conversation {
     const answer = await session.cancel(turn.turnId);
     this.stopButton.disabled = false;
     this.reportAction(answer);
+  }
+
+  // A released chat has no workspace to read until it resumes, so nothing opens; an opened file clears what was said.
+  private async openFile(path: string, line: number | null): Promise<void> {
+    const session = this.handle.session();
+    if (session === null) {
+      this.reportAction({ ok: false, retriable: false, message: this.host.t('notice.file_released') });
+      return;
+    }
+    const opened = await this.host.openFile(session, path, line);
+    if (!opened.ok || this.actionProblem !== null) this.reportAction(opened);
   }
 
   private async release(): Promise<void> {

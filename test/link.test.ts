@@ -91,3 +91,17 @@ test('Start a chat starts it and opens it by the name it was given, and is done 
   const nowhere = surface({ created: 'c3', answers: { chat: noTarget, 'chat-compact': noTarget } });
   assert.equal(await nowhere.run('start-chat', { runtime: 'claude', worker: 'w1', prompt: 'Review' }), undefined, 'the chat runs, so nothing failed');
 });
+
+test('a file opens keyed by its session and path, cut at its start to 200 characters and its tab\'s name to 120, keeping the file\'s name', async () => {
+  const { fileOfFields, requestForFile } = await import('../src/link.ts');
+  assert.deepEqual(requestForFile({ sessionId: 'session-1', path: 'src/app.ts', line: 12 }), { key: 'session-1:src/app.ts', values: { sessionId: 'session-1', path: 'src/app.ts', line: 12 }, title: 'src/app.ts' });
+  const deep = `${'deep/'.repeat(60)}name.ts`;
+  const request = requestForFile({ sessionId: 'session-1', path: deep, line: null });
+  assert.equal(request.key.length, 200);
+  assert.ok(request.key.startsWith('session-1:…') && request.key.endsWith('/name.ts'), request.key);
+  assert.equal(request.title?.length, 120);
+  assert.ok(request.title?.startsWith('…') && request.title.endsWith('/name.ts'), request.title);
+  assert.deepEqual(fileOfFields(request.values ?? {}), { sessionId: 'session-1', path: deep, line: null });
+  assert.equal(fileOfFields({ sessionId: 'session-1', path: '' }), null, 'no file named');
+  assert.deepEqual(fileOfFields({ sessionId: 'session-1', path: 'a.ts', line: 0 }), { sessionId: 'session-1', path: 'a.ts', line: null }, 'a line below 1 is none');
+});
