@@ -21,6 +21,9 @@ export type Layout = 'list' | 'conversation' | 'compact';
 // What a panel shows. A new chat's form carries the id its chat takes once it starts.
 type Selection = { kind: 'chat'; id: string } | { kind: 'session'; id: string } | { kind: 'new'; id: string } | null;
 
+// How long after the Deck could not keep a tab's name it is given again.
+const TITLE_AGAIN_MILLISECONDS = 1000;
+
 export class ChatApp {
   private readonly context: PanelContext;
   private readonly layout: Layout;
@@ -42,6 +45,7 @@ export class ChatApp {
   private drafts: Record<string, string>;
   private draftTimer = 0;
   private tabTitle: string | null = null;
+  private closing = false;
 
   constructor(context: PanelContext, layout: Layout) {
     this.context = context;
@@ -232,7 +236,25 @@ export class ChatApp {
     const clipped = title.length > 120 ? `${title.slice(0, 119).trimEnd()}…` : title;
     if (clipped === this.tabTitle) return;
     this.tabTitle = clipped;
-    void this.context.panel.setTitle(clipped);
+    // A name the Deck could not keep is given again a moment on, unless the tab was named again meanwhile.
+    void this.context.panel.setTitle(clipped).then((kept) => {
+      if (kept.ok || kept.unavailable || !kept.retriable || this.tabTitle !== clipped) return;
+      this.tabTitle = null;
+      setTimeout(() => this.nameTab(), TITLE_AGAIN_MILLISECONDS);
+    });
+  }
+
+  // What this tab showed is gone, or the person gave it up: a tab a Target holds closes itself, and a panel a
+  // person placed, which only they remove, shows no chat. The compact panel has its list to go back to.
+  private async leave(): Promise<void> {
+    if (this.layout === 'conversation' && !this.closing) {
+      this.closing = true;
+      const closed = await this.context.panel.close();
+      if (closed.ok) return;
+      this.closing = false;
+    }
+    if (this.closing) return;
+    this.display(null);
   }
 
   private titleOf(selection: Selection): string {
@@ -436,10 +458,9 @@ export class ChatApp {
         },
         remove: async () => {
           const answer = await this.call('remove-chat', { chatId: chat.id });
-          // The tab stays, on no chat: a panel never closes its own tab. The compact panel shows its list.
           if (answer.ok) {
             this.chats.delete(chat.id);
-            this.display(null);
+            await this.leave();
           }
           return answer.ok ? { ok: true, value: undefined } : answer;
         },
@@ -481,10 +502,13 @@ export class ChatApp {
     if (this.selection?.kind === 'chat' || this.selection?.kind === 'session') {
       const handle = this.handleFor(this.selection);
       if (!handle) {
-        // What it showed is gone: a tab opened on a chat shows none rather than another chat in its place.
+        // What it showed is gone: a tab opened on a chat closes rather than show another chat in its place, and
+        // a panel a person placed shows none. A session no chat runs may come back, so its tab stays.
+        const wasChat = this.selection.kind === 'chat';
         this.selection = null;
         this.drawAll();
         this.announce();
+        if (wasChat) void this.leave();
         return;
       }
       this.conversation?.update(handle);
@@ -537,8 +561,8 @@ export class ChatApp {
             this.display({ kind: 'chat', id: chatId });
           });
         },
-        // A tab is closed by the person, so only the compact panel, which has its list to go back to, cancels.
-        cancel: this.layout === 'compact' ? () => this.display(null) : null,
+        // The compact panel goes back to its list, and a tab in a Target closes itself.
+        cancel: () => void this.leave(),
       });
       main = this.form.element;
     } else {

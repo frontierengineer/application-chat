@@ -24,7 +24,8 @@
         "minHeight": 360,
         "inputs": ["keyboard"],
         "fields": [
-          { "type": "select", "key": "chat", "label": "Chat", "description": "The chat this panel shows. Empty shows the last one you chose in a panel placed like this one.", "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "chats" }, "noneLabel": "The last one chosen", "emptyHint": "There are no chats yet." }
+          { "type": "select", "key": "chat", "label": "Chat", "description": "The chat this panel shows. Empty shows the last one you chose in a panel placed like this one.", "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "chats" }, "noneLabel": "The last one chosen", "emptyHint": "There are no chats yet." },
+          { "type": "select", "key": "sessionId", "label": "Session", "description": "The session this panel opens on, where no chat is chosen above. A session a chat runs shows as that chat.", "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "sessions" }, "noneLabel": "None", "emptyHint": "There are no sessions yet." }
         ]
       },
       {
@@ -44,7 +45,8 @@
         "minWidth": 320,
         "minHeight": 400,
         "fields": [
-          { "type": "select", "key": "chat", "label": "Chat", "description": "The chat this panel shows. Empty shows the last one you chose in a panel placed like this one.", "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "chats" }, "noneLabel": "The last one chosen", "emptyHint": "There are no chats yet." }
+          { "type": "select", "key": "chat", "label": "Chat", "description": "The chat this panel shows. Empty shows the last one you chose in a panel placed like this one.", "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "chats" }, "noneLabel": "The last one chosen", "emptyHint": "There are no chats yet." },
+          { "type": "select", "key": "sessionId", "label": "Session", "description": "The session this panel opens on, where no chat is chosen above. A session a chat runs shows as that chat.", "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "sessions" }, "noneLabel": "None", "emptyHint": "There are no sessions yet." }
         ]
       }
     ],
@@ -99,7 +101,7 @@
         "layout": { "split": "across", "children": [{ "stack": ["chats"] }, { "target": "Chat", "mode": "multi" }], "shares": [1, 2.4] }
       }
     ],
-    "optionSources": [{ "id": "chats", "title": "Chats" }],
+    "optionSources": [{ "id": "chats", "title": "Chats" }, { "id": "sessions", "title": "Sessions" }],
     "keybindings": [{ "chord": "alt+n", "actionId": "new-chat" }]
   },
   "host": {

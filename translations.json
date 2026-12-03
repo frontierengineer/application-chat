@@ -157,6 +157,8 @@
     "state.queued": "Queued",
     "state.released": "Released",
     "state.running": "Running",
+    "state.session_active": "Active",
+    "state.session_inactive": "Inactive",
     "state.starting": "Starting",
     "transcript.agent": "Agent",
     "transcript.audio": "Audio",

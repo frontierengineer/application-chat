@@ -35,7 +35,7 @@ function surface(options: { held?: readonly DeckPanel[]; answers?: Record<string
   return { asked, called, run };
 }
 
-const tab = (panelId: string, key: string, values: DeckPanel['values'], targetId = 't-1'): DeckPanel => ({ instanceId: `i-${key}`, panelId, values, front: true, key, title: 'New chat', targetId });
+const tab = (panelId: string, key: string, values: DeckPanel['values'], targetId = 't-1'): DeckPanel => ({ instanceId: `i-${key}`, panelId, values, front: true, key, title: 'New chat', targetId, targetMode: targetId === '' ? '' : 'multi' });
 
 test('Open chat opens the chat keyed by its id, with the Chat panel\'s values and the chat\'s name for its tab', async () => {
   const { asked, run } = surface({ chats: { c1: { id: 'c1', title: 'Fix the flaky login test' } } });

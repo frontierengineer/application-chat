@@ -47,13 +47,16 @@ const deck = {
   instances: [] as Instance[],
   opened: [] as { panelId: string; key: string; values: Values | null; title: string; answer: unknown }[],
   titled: [] as { instanceId: string; title: string }[],
+  // How many times naming a tab next answers that the Deck could not be kept.
+  titlesUnkept: 0,
+  closed: [] as string[],
   changeWatchers: [] as ((panels: unknown[]) => void)[],
   minted: 0,
   // What the Target's row of tabs says.
   tabs: () => deck.instances.filter((instance) => instance.targetId !== '').map(({ panelId, key, title, front }) => ({ panelId, key, title: title || panelTitles[panelId], front })),
 };
 const panelTitles: Record<string, string> = { chats: 'Chats', chat: 'Chat', 'chat-compact': 'Compact chat' };
-const listed = () => deck.instances.map(({ instanceId, panelId, values, front, key, title, targetId }) => ({ instanceId, panelId, values: { ...values }, front, key, title: title || panelTitles[panelId], targetId }));
+const listed = () => deck.instances.map(({ instanceId, panelId, values, front, key, title, targetId }) => ({ instanceId, panelId, values: { ...values }, front, key, title: title || panelTitles[panelId], targetId, targetMode: targetId === '' ? '' : deck.mode ?? '' }));
 const changed = () => { const panels = listed(); for (const watcher of deck.changeWatchers) watcher(panels); };
 const hand = (instance: Instance, values: Values) => {
   instance.values = { ...values };
@@ -141,8 +144,25 @@ function surfaceContext(type: SurfaceType, self: Instance): SurfaceContext & { l
       setValues: async (given: Values) => { self.values = { ...self.values, ...given }; changed(); return ok; },
       setTitle: async (title: string) => {
         if (title.length > 120) return { ok: false, retriable: false, field: 'title', message: 'A title is at most 120 characters.' };
+        if (deck.titlesUnkept > 0) {
+          deck.titlesUnkept -= 1;
+          return { ok: false, retriable: true, message: 'The deck could not be kept.' };
+        }
         self.title = title;
         deck.titled.push({ instanceId: self.instanceId, title });
+        changed();
+        return ok;
+      },
+      // A tab in the Target leaves the Deck, the tab before it coming forward; one a person placed does not.
+      close: async () => {
+        if (self.targetId === '') return { ok: false, unavailable: true, message: 'This panel is in no target.' };
+        deck.closed.push(self.instanceId);
+        const at = deck.instances.indexOf(self);
+        deck.instances = deck.instances.filter((instance) => instance !== self);
+        self.root?.remove();
+        const next = deck.instances.filter((instance) => instance.targetId === self.targetId).at(-1);
+        void at;
+        if (next) bring(next);
         changed();
         return ok;
       },

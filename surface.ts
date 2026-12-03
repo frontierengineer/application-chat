@@ -1,5 +1,5 @@
 import type { SurfaceRegistration } from '../application';
-import { listChatChoices, newChat, openChat, promptChat, releaseChat, startChat } from './src/actions.ts';
+import { listChatChoices, listSessionChoices, newChat, openChat, promptChat, releaseChat, startChat } from './src/actions.ts';
 import { mountChat } from './src/view/app.ts';
 
 export const registration = {
@@ -17,5 +17,6 @@ export const registration = {
   },
   optionSources: {
     chats: { list: (context) => listChatChoices(context) },
+    sessions: { list: (context) => listSessionChoices(context) },
   },
 } satisfies SurfaceRegistration;

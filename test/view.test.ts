@@ -450,7 +450,7 @@ test('a chat pressed in Chats opens as a tab named by the chat; pressed again it
   await page.close();
 });
 
-test('a tab follows its chat\'s name, and one whose chat is removed stays, on no chat', {}, async () => {
+test('a tab follows its chat\'s name, and one whose chat is removed closes itself, the tab before it coming forward', {}, async () => {
   const page = await open('deck');
   await startChat(page, 'Fix the flaky login test');
   await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).click();
@@ -463,13 +463,39 @@ test('a tab follows its chat\'s name, and one whose chat is removed stays, on no
 
   await page.getByRole('button', { name: 'More' }).click();
   await page.getByRole('menuitem', { name: 'Remove', exact: true }).click();
-  await page.getByText('This chat no longer exists.').waitFor();
-  await eventually(async () => JSON.stringify((await tabs(page)).map((tab) => [tab.title, tab.front])) === JSON.stringify([['Fix the flaky login test', false], ['Chat', true]]), 'the tab to stay, named by its panel, and no other tab to change');
-  assert.equal(await page.locator('.chat-list button.entry[aria-current="true"]').count(), 0, 'Chats marks none');
+  await eventually(async () => JSON.stringify((await tabs(page)).map((tab) => [tab.title, tab.front])) === JSON.stringify([['Fix the flaky login test', true]]), 'the removed chat\'s tab to close itself, and the other to come forward');
+  assert.equal(await page.evaluate<number>('window.deck.closed.length'), 1, 'one tab closed itself');
   assert.deepEqual(await page.locator('.chat-list .entry-title').allTextContents(), ['Fix the flaky login test']);
-  await page.locator('.chat-list button.entry').first().click();
   await page.locator('.conversation-header h2', { hasText: 'Fix the flaky login test' }).waitFor();
-  assert.equal((await tabs(page)).length, 2, 'the other chat\'s own tab came forward');
+  await page.close();
+});
+
+test('a new chat\'s form in a Target is cancelled by closing its tab, and a name the Deck could not keep is given again', {}, async () => {
+  const page = await open('deck');
+  await startChat(page, 'Fix the flaky login test');
+  await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).click();
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  assert.deepEqual((await tabs(page)).map((tab) => tab.title), ['Fix the flaky login test', 'New chat']);
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await eventually(async () => JSON.stringify((await tabs(page)).map((tab) => [tab.title, tab.front])) === JSON.stringify([['Fix the flaky login test', true]]), 'the form\'s tab to close itself');
+
+  await page.evaluate('window.deck.titlesUnkept = 1');
+  await page.evaluate("window.modalAnswers.push({ title: 'Login, fixed' })");
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
+  await page.locator('.conversation-header h2', { hasText: 'Login, fixed' }).waitFor();
+  await eventually(async () => JSON.stringify((await tabs(page)).map((tab) => tab.title)) === JSON.stringify(['Login, fixed']), 'the tab to take the name once the Deck keeps it, tried again after it could not');
+  await page.close();
+});
+
+test('a Chat panel a person placed outside every Target stays when its chat is removed, on no chat', {}, async () => {
+  const page = await open('phone', { width: 900, height: 700 });
+  await startChat(page, 'Fix the flaky login test');
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Remove', exact: true }).click();
+  await page.getByText('This chat no longer exists.').waitFor();
+  assert.equal(await page.evaluate<number>('window.deck.closed.length'), 0, 'it did not close itself');
+  assert.equal(await page.evaluate<number>("window.deck.instances.filter((instance) => instance.panelId === 'chat').length"), 1);
   await page.close();
 });
 

@@ -27,11 +27,13 @@ yet sent is opened again rather than a second one beside it.
 Each Chat panel shows the chat it was opened on and names its tab by it,
 following a rename. In a target, choosing another chat or a new one inside a
 Chat panel opens that one, so no tab changes which chat it shows unless a
-single target hands it another. A tab whose chat was removed stays, on no
-chat, until the person closes it: a panel never closes its own tab. A Chat
+single target hands it another. A tab whose chat was removed closes itself,
+as does a new chat's form that is cancelled; a Chat panel a person placed
+outside every target stays, on no chat. A tab's name the deck could not keep
+is given again a moment on. A Chat
 panel keeps its values true to what it shows, so the deck keeps it and Chats
 marks the chat in front. A Chat panel a person places outside every target
-can be set, in its deck, to one chat; set to none it shows the last one chosen
+can be set, in its deck, to one chat, or to a public session no chat runs; set to none it shows the last one chosen
 in such a panel, and what is chosen in it shows in place. The actions open in
 a target of the deck shown, and say why where it has none.
 

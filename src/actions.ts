@@ -75,3 +75,28 @@ export async function listChatChoices(context: OptionSourceContext): Promise<rea
     .sort((a, b) => (b.lastPromptAt ?? b.createdAt) - (a.lastPromptAt ?? a.createdAt))
     .map((chat) => ({ value: chat.id, label: chat.title, description: chat.releasedAt ? text(context, 'state.released') : chat.workspace?.title ?? text(context, 'conversation.no_workspace') }));
 }
+
+// The sessions a Chat panel can be set to open on: every public one, newest first, named by the chat that runs
+// it, or else by its runtime.
+export async function listSessionChoices(context: OptionSourceContext): Promise<readonly SelectChoice[] | Failure | Unavailable> {
+  const sessions = await context.sessions.list();
+  if (!sessions.ok) return sessions;
+  const keys = await context.store.list('chats/');
+  if (!keys.ok) return keys;
+  const titles = new Map<string, string>();
+  for (const key of keys.value) {
+    const chat = await context.store.getJson<ChatRecord>(key);
+    if (!chat.ok) return chat;
+    if (chat.value?.sessionId) titles.set(chat.value.sessionId, chat.value.title);
+  }
+  const runtimes = await context.runtimes.list();
+  const runtimeTitle = (id: string): string => (runtimes.ok ? runtimes.value.find((runtime) => runtime.id === id)?.title : undefined) ?? id;
+  return sessions.value
+    .filter((session) => session.visibility === 'public')
+    .sort((a, b) => (b.lastPromptAt() ?? b.createdAt) - (a.lastPromptAt() ?? a.createdAt))
+    .map((session) => ({
+      value: session.id,
+      label: titles.get(session.id) ?? text(context, 'list.session_title', { runtime: runtimeTitle(session.runtimeId) }),
+      description: text(context, session.isActive() ? 'state.session_active' : 'state.session_inactive'),
+    }));
+}
