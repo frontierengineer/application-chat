@@ -1,11 +1,18 @@
-import type { ActionContext, Failure, OptionSourceContext, SelectChoice, Unavailable } from '../../application';
-import { openInChat } from './link.ts';
-import { type ChatRecord, type CreateChatOutput, applicationId } from './shared.ts';
+import type { ActionContext, Failure, OpenRequest, OptionSourceContext, SelectChoice, Unavailable } from '../../application';
+import { openInChat, requestFor, requestForNew } from './link.ts';
+import { type ChatRecord, type CreateChatOutput, applicationId, chatKey } from './shared.ts';
 import { failure, text } from './text.ts';
 
-async function show(context: ActionContext, target: string): Promise<void | Failure | Unavailable> {
-  const shown = await openInChat(context, target);
-  if (!shown.ok && !shown.unavailable) return shown;
+// Where nothing can open, such as a Deck with no Target, the answer says why.
+async function open(context: ActionContext, request: OpenRequest): Promise<void | Failure | Unavailable> {
+  const opened = await openInChat(context, request);
+  if (!opened.ok) return opened;
+}
+
+// A chat's tab is named by the chat; one whose record cannot be read keeps the name its tab has.
+async function titleOf(context: ActionContext, chatId: string): Promise<string> {
+  const chat = await context.store.getJson<ChatRecord>(chatKey(chatId));
+  return chat.ok && chat.value ? chat.value.title : '';
 }
 
 function required(context: ActionContext, input: Record<string, unknown>, key: string): string | Failure {
@@ -15,7 +22,7 @@ function required(context: ActionContext, input: Record<string, unknown>, key: s
 }
 
 export async function newChat(context: ActionContext): Promise<void | Failure | Unavailable> {
-  return show(context, 'new');
+  return open(context, await requestForNew(context, text(context, 'new.heading')));
 }
 
 export async function startChat(context: ActionContext, input: Record<string, unknown>): Promise<void | Failure | Unavailable> {
@@ -28,13 +35,15 @@ export async function startChat(context: ActionContext, input: Record<string, un
   const title = typeof input.title === 'string' && input.title.trim() !== '' ? input.title.trim() : undefined;
   const created = await context.methods.call<CreateChatOutput>(applicationId, 'create-chat', { runtimeId, workerId, prompt, ...(title ? { title } : {}) });
   if (!created.ok) return created;
-  return show(context, created.value.chatId);
+  // The chat runs whether or not a Deck has somewhere to open it, so only a fault is answered.
+  const opened = await open(context, requestFor(created.value.chatId, await titleOf(context, created.value.chatId)));
+  if (opened && !('unavailable' in opened)) return opened;
 }
 
 export async function openChat(context: ActionContext, input: Record<string, unknown>): Promise<void | Failure | Unavailable> {
   const chatId = required(context, input, 'chat');
   if (typeof chatId !== 'string') return chatId;
-  return show(context, chatId);
+  return open(context, requestFor(chatId, await titleOf(context, chatId)));
 }
 
 export async function promptChat(context: ActionContext, input: Record<string, unknown>): Promise<void | Failure | Unavailable> {

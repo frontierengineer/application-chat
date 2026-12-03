@@ -1,4 +1,5 @@
 import type {
+  OpenRequest,
   PanelValues,
   PanelContext,
   Result,
@@ -6,8 +7,8 @@ import type {
   Session,
   Worker,
 } from '../../../application';
-import { type Target, fieldsOf, onAskedNew, onChatShown, openInChat, targetOfFields } from '../link.ts';
-import { type ChatPrompt, type ChatRecord, type PromptChatOutput, SEEN_MILLISECONDS, applicationId, chatKey, seenKey } from '../shared.ts';
+import { type Target, fieldsOf, fieldsOfNew, inTarget, onChatShown, openInChat, requestFor, requestForNew } from '../link.ts';
+import { type ChatPrompt, type ChatRecord, type PromptChatOutput, SEEN_MILLISECONDS, applicationId, chatKey, newId, seenKey } from '../shared.ts';
 import { failure, text } from '../text.ts';
 import { type ChatHandle, Conversation, type ConversationHost, type Width } from './conversation.ts';
 import { ds, h, icon, style } from './dom.ts';
@@ -17,7 +18,8 @@ import { css } from './styles.ts';
 
 /** The Chats panel shows the list, the Chat panel one chat, and the compact panel one, then the other. */
 export type Layout = 'list' | 'conversation' | 'compact';
-type Selection = { kind: 'chat'; id: string } | { kind: 'session'; id: string } | { kind: 'new' } | null;
+// What a panel shows. A new chat's form carries the id its chat takes once it starts.
+type Selection = { kind: 'chat'; id: string } | { kind: 'session'; id: string } | { kind: 'new'; id: string } | null;
 
 export class ChatApp {
   private readonly context: PanelContext;
@@ -39,6 +41,7 @@ export class ChatApp {
   private runtimesAsked = 0;
   private drafts: Record<string, string>;
   private draftTimer = 0;
+  private tabTitle: string | null = null;
 
   constructor(context: PanelContext, layout: Layout) {
     this.context = context;
@@ -56,15 +59,13 @@ export class ChatApp {
         ds('frontier-row', { padding: '3' },
           h('h1', {}, t('list.heading')),
           ds('frontier-spacer'),
-          h('button', { type: 'button', 'data-variant': 'primary', 'data-size': 'small', title: t('list.new_help'), onclick: () => this.select({ kind: 'new' }) }, icon('plus'), t('list.new')),
+          h('button', { type: 'button', 'data-variant': 'primary', 'data-size': 'small', title: t('list.new_help'), onclick: () => this.selectNew() }, icon('plus'), t('list.new')),
         ),
         ds('frontier-row', { padding: '3', style: 'padding-block-start: 0' }, search),
         ds('frontier-scroll', {}, ds('frontier-stack', { padding: '2', gap: '1' }, this.list)),
       ),
     );
     this.root = h('div', { class: `chat ${layout}` });
-    // The Chats panel marks what a Chat panel shows; the others open on what this Surface last showed.
-    if (layout !== 'list') this.selection = context.surfacePreferences.get<Selection>('selection', null);
   }
 
   readonly t = (token: string, values: Record<string, string | number> = {}): string => text(this.context, token, values);
@@ -80,18 +81,16 @@ export class ChatApp {
     document.addEventListener('keydown', (event) => {
       if (event.altKey && !event.ctrlKey && !event.metaKey && event.key.toLowerCase() === 'n') {
         event.preventDefault();
-        this.select({ kind: 'new' });
+        this.selectNew();
       }
     });
     this.context.store.watch('chats/', (change) => void this.reloadChat(change.key, change.kind));
-    // The Chats panel marks what a Chat panel of its Deck shows; a Chat panel opens a new chat's form when asked.
+    // The Chats panel marks what the Chat panel in front of its Deck shows.
     if (this.layout === 'list') {
       onChatShown(this.context, (target) => {
         this.selection = selectionOf(target);
         if (this.loaded) this.drawList();
       });
-    } else {
-      onAskedNew(this.context, () => this.select({ kind: 'new' }));
     }
     this.context.sessions.onChanged((change) => void this.reloadSession(change.id, change.kind));
     this.context.runtimes.onChanged(() => void this.reloadRuntimes().then(() => this.form?.load()));
@@ -112,21 +111,32 @@ export class ChatApp {
       this.drawAll();
       return;
     }
-    if (this.selection?.kind === 'chat' && !this.chats.has(this.selection.id)) this.selection = null;
-    if (this.selection?.kind === 'session' && !this.sessions.has(this.selection.id)) this.selection = null;
-    const followed = this.followed(this.context.instance.values());
-    if (followed !== null) this.selection = followed;
-    if (this.selection === null && this.layout === 'conversation') this.selection = this.firstChat() ?? { kind: 'new' };
-    this.context.instance.onValuesChanged((values) => void this.openTarget(targetOfFields(values)));
+    this.selection = this.shownFor(this.context.instance.values());
+    this.context.instance.onValuesChanged((values) => void this.follow(values));
     this.drawAll();
     this.announce();
   }
 
-  // What this Panel Instance follows, as set in its deck or opened by another panel: a chat Chat has, or a
-  // session, shown as the chat that runs it when there is one.
+  // What this Panel Instance shows: what its values name, as it was opened on or set in its deck. One whose values
+  // name a chat or a session that is gone shows none, rather than another in its place. One whose values name
+  // nothing, a panel a person placed, rests on what such a panel last showed on this Surface.
+  private shownFor(values: PanelValues): Selection {
+    const named = this.followed(values);
+    if (named !== null || names(values)) return named;
+    let rest = this.context.surfacePreferences.get<Selection>('selection', null);
+    if (rest?.kind === 'chat' && !this.chats.has(rest.id)) rest = null;
+    if (rest?.kind === 'session' && !this.sessions.has(rest.id)) rest = null;
+    if (rest?.kind === 'new') rest = null;
+    if (rest === null && this.layout === 'conversation') rest = this.firstChat() ?? { kind: 'new', id: newId() };
+    return rest;
+  }
+
+  // What values name: a chat Chat has; a chat not started yet, as its form; or a session, shown as the chat that
+  // runs it when there is one.
   private followed(values: PanelValues): Selection {
     const chatId = values['chat'];
     if (typeof chatId === 'string' && this.chats.has(chatId)) return { kind: 'chat', id: chatId };
+    if (typeof chatId === 'string' && chatId !== '' && values['new'] === true) return { kind: 'new', id: chatId };
     const sessionId = values['sessionId'];
     if (typeof sessionId !== 'string' || sessionId === '') return null;
     const chat = [...this.chats.values()].find((entry) => entry.sessionId === sessionId);
@@ -191,24 +201,52 @@ export class ChatApp {
     this.queueRedraw();
   }
 
-  // What the Chats panel, an action or another Application asked this panel to show, through its fields: a chat
-  // made a moment ago is read before it is shown.
-  private async openTarget(target: Target | null): Promise<void> {
-    if (target === null) return;
-    const selection = selectionOf(target);
-    if (selection?.kind === 'chat' && !this.chats.has(selection.id)) await this.reloadChat(chatKey(selection.id), 'written', false);
-    if (selection?.kind === 'session' && !this.sessions.has(selection.id)) await this.reloadSession(selection.id, 'added');
-    const shown = this.followed(fieldsOf(target));
-    if (shown !== null) this.select(shown);
+  // The values this Panel Instance was handed, as when a single Target shows another chat in it, or as a person
+  // set them: a chat made a moment ago is read before it is shown.
+  private async follow(values: PanelValues): Promise<void> {
+    const chatId = values['chat'];
+    if (typeof chatId === 'string' && chatId !== '' && !this.chats.has(chatId)) await this.reloadChat(chatKey(chatId), 'written', false);
+    const sessionId = values['sessionId'];
+    if (typeof sessionId === 'string' && sessionId !== '' && !this.sessions.has(sessionId)) await this.reloadSession(sessionId, 'added');
+    this.display(this.shownFor(values));
   }
 
-  // What this panel shows is kept in its own fields, so the Chats panel of its Deck marks it and the Deck keeps it.
+  // What this panel shows is kept in its own values, so the Chats panel of its Deck marks it and the Deck keeps
+  // it; values that name a chat that is gone stay, true to what the tab was opened on. Its tab is named by what
+  // it shows.
   private announce(): void {
     if (this.layout === 'list') return;
-    const fields = fieldsOf(targetOf(this.selection));
+    this.nameTab();
     const values = this.context.instance.values();
-    if ((values.chat ?? '') === fields.chat && (values.sessionId ?? '') === fields.sessionId) return;
+    if (this.selection === null && names(values) && this.followed(values) === null) return;
+    const fields = this.selection?.kind === 'new' ? fieldsOfNew(this.selection.id) : fieldsOf(targetOf(this.selection));
+    if ((values.chat ?? '') === fields.chat && (values.sessionId ?? '') === fields.sessionId && (values.new ?? false) === fields.new) return;
     void this.context.panel.setValues(fields);
+  }
+
+  // The tab says the chat's name, as it is now; a new chat's form says so; the list and no chat leave it the
+  // panel's own title.
+  private nameTab(): void {
+    if (this.layout === 'list') return;
+    const title = this.selection?.kind === 'new' ? this.t('new.heading') : this.titleOf(this.selection);
+    const clipped = title.length > 120 ? `${title.slice(0, 119).trimEnd()}…` : title;
+    if (clipped === this.tabTitle) return;
+    this.tabTitle = clipped;
+    void this.context.panel.setTitle(clipped);
+  }
+
+  private titleOf(selection: Selection): string {
+    if (selection?.kind === 'chat') return this.chats.get(selection.id)?.title ?? '';
+    if (selection?.kind === 'session') {
+      const session = this.sessions.get(selection.id);
+      return session ? this.t('list.session_title', { runtime: this.runtimeTitle(session.runtimeId) }) : '';
+    }
+    return '';
+  }
+
+  private requestOf(selection: Exclude<Selection, null>): OpenRequest | Promise<OpenRequest> {
+    if (selection.kind === 'new') return requestForNew(this.context, this.t('new.heading'));
+    return requestFor(targetOf(selection) ?? '', this.titleOf(selection));
   }
 
   private queueRedraw(): void {
@@ -221,14 +259,41 @@ export class ChatApp {
     });
   }
 
+  // A new chat asked for in this panel. Its id is made when its tab opens, or here where it shows in place.
+  private selectNew(): void {
+    this.select({ kind: 'new', id: newId() });
+  }
+
+  // What the person chose in this panel. The Chats panel opens it in a Target of its Deck, where the Chat panel
+  // in front then says what it shows. A Chat panel in a Target opens it too, so each tab stays on the chat it
+  // was opened on: the tab already on that chat comes forward, or one is added, or a single Target shows it in
+  // place of this one. A Chat panel outside every Target, and one whose Deck has nowhere to open, shows it in
+  // place. The compact panel's own list is its own view.
   private select(selection: Selection): void {
-    // The Chats panel opens what is chosen in a Chat panel, which then says it shows it.
+    void this.go(selection);
+  }
+
+  private async go(selection: Selection): Promise<void> {
     if (this.layout === 'list') {
-      this.selection = selection;
-      this.drawList();
-      void openInChat(this.context, targetOf(selection) ?? 'new');
+      if (selection === null) return;
+      if (selection.kind !== 'new') {
+        this.selection = selection;
+        this.drawList();
+      }
+      // Where the Deck has no Target, the Shell says so in this panel's place; anything else that fails is kept.
+      const opened = await openInChat(this.context, await this.requestOf(selection));
+      if (!opened.ok && !opened.unavailable) void this.context.logger.warn('A chat did not open', { reason: opened.message });
       return;
     }
+    if (selection !== null && !sameSelection(selection, this.selection) && await inTarget(this.context)) {
+      const opened = await openInChat(this.context, await this.requestOf(selection), this.layout === 'compact' ? 'chat-compact' : 'chat');
+      if (opened.ok) return;
+    }
+    this.display(selection);
+  }
+
+  // Shows it in this panel.
+  private display(selection: Selection): void {
     const same = JSON.stringify(selection) === JSON.stringify(this.selection);
     this.selection = selection;
     this.context.surfacePreferences.set('selection', selection);
@@ -305,7 +370,7 @@ export class ChatApp {
       layout: this.layout === 'compact' ? 'compact' : 'wide',
       copy: async (value) => (await this.context.clipboard.copy(value)).ok,
       back: () => this.select(null),
-      newChat: () => this.select({ kind: 'new' }),
+      newChat: () => this.selectNew(),
       pending: (key) => this.pending.get(key) ?? null,
       settled: (key) => void this.pending.delete(key),
       runtimeTitle: (id) => this.runtimeTitle(id),
@@ -371,7 +436,11 @@ export class ChatApp {
         },
         remove: async () => {
           const answer = await this.call('remove-chat', { chatId: chat.id });
-          if (answer.ok) this.select(this.layout === 'conversation' ? this.otherChat(chat.id) ?? { kind: 'new' } : null);
+          // The tab stays, on no chat: a panel never closes its own tab. The compact panel shows its list.
+          if (answer.ok) {
+            this.chats.delete(chat.id);
+            this.display(null);
+          }
           return answer.ok ? { ok: true, value: undefined } : answer;
         },
       };
@@ -412,12 +481,21 @@ export class ChatApp {
     if (this.selection?.kind === 'chat' || this.selection?.kind === 'session') {
       const handle = this.handleFor(this.selection);
       if (!handle) {
-        this.selection = this.layout === 'conversation' ? this.firstChat() ?? { kind: 'new' } : null;
+        // What it showed is gone: a tab opened on a chat shows none rather than another chat in its place.
+        this.selection = null;
         this.drawAll();
         this.announce();
         return;
       }
       this.conversation?.update(handle);
+      this.nameTab();
+    } else if (this.selection?.kind === 'new' && this.chats.has(this.selection.id) && !this.pending.has(`chat:${this.selection.id}`)) {
+      // The chat this form was to start was started from another view of the same tab.
+      this.display({ kind: 'chat', id: this.selection.id });
+    } else if (this.selection === null && this.layout === 'conversation') {
+      // A chat it was opened on, read once it is there.
+      const named = this.followed(this.context.instance.values());
+      if (named !== null) this.display(named);
     }
   }
 
@@ -450,48 +528,54 @@ export class ChatApp {
           this.runtimesAsked = Date.now();
           this.queueRedraw();
         },
+        chatId: this.selection.id,
+        // The chat takes the id its form was opened on, so this tab is the chat's: it shows it in place.
         created: (chatId, prompt) => {
           this.pending.set(`chat:${chatId}`, prompt);
           void this.reloadChat(chatKey(chatId), 'written', false).then(async () => {
             await this.loadSessions();
-            this.select({ kind: 'chat', id: chatId });
+            this.display({ kind: 'chat', id: chatId });
           });
         },
-        cancel: this.chats.size > 0 || this.layout === 'compact' ? () => this.select(this.layout === 'conversation' ? this.firstChat() : null) : null,
+        // A tab is closed by the person, so only the compact panel, which has its list to go back to, cancels.
+        cancel: this.layout === 'compact' ? () => this.display(null) : null,
       });
       main = this.form.element;
     } else {
       main = h('main', { class: 'main' }, ds('frontier-stack', { fill: true, justify: 'center' }, ds('frontier-empty', {},
         icon('chat'),
         h('h2', {}, this.t('app.empty_heading')),
-        h('p', {}, this.t('app.empty')),
-        h('button', { type: 'button', 'data-variant': 'primary', onclick: () => this.select({ kind: 'new' }) }, icon('plus'), this.t('list.new')),
+        h('p', {}, names(this.context.instance.values()) ? this.t('app.chat_gone') : this.t('app.empty')),
+        h('button', { type: 'button', 'data-variant': 'primary', onclick: () => this.selectNew() }, icon('plus'), this.t('list.new')),
       )));
     }
     if (this.layout === 'compact') this.root.replaceChildren(this.selection === null ? this.sidebar : main);
     else this.root.replaceChildren(main);
   }
 
-  private otherChat(chatId: string): Selection {
-    const other = this.sortedChats().find((chat) => chat.id !== chatId);
-    return other ? { kind: 'chat', id: other.id } : null;
-  }
 }
 
 export function mountChat(context: PanelContext, layout: Layout): Promise<void> {
   return new ChatApp(context, layout).start();
 }
 
+// Whether a panel's values name a chat or a session, there or gone.
+function names(values: PanelValues): boolean {
+  return (typeof values['chat'] === 'string' && values['chat'] !== '') || (typeof values['sessionId'] === 'string' && values['sessionId'] !== '');
+}
+
+function sameSelection(one: Selection, other: Selection): boolean {
+  return one?.kind === other?.kind && one?.id === other?.id;
+}
+
 function selectionOf(target: Target | null): Selection {
   if (target === null) return null;
-  if (target === 'new') return { kind: 'new' };
   if (target.startsWith('session:')) return { kind: 'session', id: target.slice('session:'.length) };
   return { kind: 'chat', id: target };
 }
 
 function targetOf(selection: Selection): Target | null {
-  if (selection === null) return null;
-  if (selection.kind === 'new') return 'new';
+  if (selection === null || selection.kind === 'new') return null;
   return selection.kind === 'session' ? `session:${selection.id}` : selection.id;
 }
 

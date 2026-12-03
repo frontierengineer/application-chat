@@ -70,7 +70,12 @@ after(async () => {
   await browser?.close();
 });
 
-async function open(layout: 'deck' | 'compact' | 'phone', size = { width: 1180, height: 760 }, setup = ''): Promise<Page> {
+type Tab = { panelId: string; key: string; title: string; front: boolean };
+type Opened = { panelId: string; key: string; values: Record<string, unknown> | null; title: string; answer: { ok: boolean; unavailable?: boolean; value?: { created: boolean } } };
+
+// A deck is Chat's preset, the Chats panel beside a Target that starts empty; unless `start` is false, New chat is
+// pressed in Chats, so the Target holds a new chat's form as its first tab.
+async function open(layout: 'deck' | 'deck-single' | 'deck-touch' | 'compact' | 'phone', size = { width: 1180, height: 760 }, setup = '', start = true): Promise<Page> {
   const page = await browser!.newPage({ viewport: size, colorScheme: 'light' });
   await page.setContent('<!doctype html><html data-mode="light"><head><meta charset="utf-8"></head><body></body></html>');
   await page.addScriptTag({ content: designSystem, type: 'module' });
@@ -78,7 +83,25 @@ async function open(layout: 'deck' | 'compact' | 'phone', size = { width: 1180, 
   await page.addScriptTag({ content: bundle });
   if (setup) await page.evaluate(setup);
   await page.evaluate(`window.mountView(${JSON.stringify(layout)})`);
+  if (start && layout.startsWith('deck')) {
+    await page.getByRole('heading', { name: 'Chats' }).waitFor();
+    await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).click();
+  }
   return page;
+}
+
+const tabs = (page: Page) => page.evaluate<Tab[]>('window.deck.tabs()');
+const openedIn = (page: Page) => page.evaluate<Opened[]>('window.deck.opened');
+const chatIdOf = (page: Page, title: string) => page.evaluate<string>(`(async () => { for (const key of (await window.installation.store.list('chats/')).value) { const chat = (await window.installation.store.getJson(key)).value; if (chat.title === ${JSON.stringify(title)}) return chat.id; } return ''; })()`);
+
+// Starts a chat from the new chat's form in front, and lets its agent answer.
+async function startChat(page: Page, prompt: string): Promise<void> {
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  await page.getByLabel('Prompt', { exact: true }).fill(prompt);
+  await page.getByLabel('Prompt', { exact: true }).press('Enter');
+  await page.locator('[data-part="user"]', { hasText: prompt }).waitFor();
+  await page.evaluate("window.stream('Done.')");
+  await page.evaluate('window.finish()');
 }
 
 async function shot(page: Page, name: string): Promise<void> {
@@ -372,64 +395,130 @@ test('the Chat panel works at its least width, a phone\'s: a chat starts, its co
   await page.close();
 });
 
-test('a chat chosen in the Chats panel opens in the Chat panel beside it, which says what it shows so the list marks it', {}, async () => {
-  const page = await open('deck');
+test('a chat pressed in Chats opens as a tab named by the chat; pressed again its tab comes forward; another chat and a new chat each get a tab', {}, async () => {
+  const page = await open('deck', undefined, '', false);
+  await page.getByRole('heading', { name: 'Chats' }).waitFor();
+  assert.deepEqual(await tabs(page), [], 'the preset\'s Target starts empty');
+  assert.equal(await page.locator('main').count(), 0, 'and the Chats panel is outside it');
+
+  await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).click();
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
-  for (const prompt of ['Fix the flaky login test', 'Explain the build']) {
-    await page.getByLabel('Prompt', { exact: true }).fill(prompt);
-    await page.getByLabel('Prompt', { exact: true }).press('Enter');
-    await page.locator('[data-part="user"]', { hasText: prompt }).waitFor();
-    await page.evaluate("window.stream('Done.')");
-    await page.evaluate('window.finish()');
-    await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).click();
-    await page.getByRole('heading', { name: 'New chat' }).waitFor();
-  }
-  assert.equal(await page.locator('.list-pane').count(), 1, 'the list is a panel of its own');
-  assert.equal(await page.locator('main .chat-list').count(), 0, 'the Chat panel shows one chat and no list');
+  const asked = (await openedIn(page))[0]!;
+  assert.match(asked.key, /^[0-9a-f]{32}$/, 'a new chat opens on a fresh id');
+  assert.deepEqual({ panelId: asked.panelId, values: asked.values, title: asked.title }, { panelId: 'chat', values: { chat: asked.key, sessionId: '', new: true }, title: 'New chat' });
+  assert.deepEqual(await tabs(page), [{ panelId: 'chat', key: asked.key, title: 'New chat', front: true }]);
+  await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).click();
+  await eventually(async () => (await openedIn(page)).length === 2, 'New chat to be asked for again');
+  assert.equal((await openedIn(page))[1]!.key, asked.key, 'a form not yet sent is opened again, rather than a second one beside it');
+  assert.equal((await tabs(page)).length, 1);
+
+  await startChat(page, 'Fix the flaky login test');
+  const login = await chatIdOf(page, 'Fix the flaky login test');
+  assert.equal(login, asked.key, 'the chat takes the id its tab was opened on');
+  await eventually(async () => JSON.stringify(await tabs(page)) === JSON.stringify([{ panelId: 'chat', key: login, title: 'Fix the flaky login test', front: true }]), 'the tab to be named by the chat it started');
+  assert.deepEqual(await page.evaluate<Record<string, unknown>>("window.deck.instances.find((instance) => instance.panelId === 'chat').values"), { chat: login, sessionId: '', new: false });
+  await eventually(async () => (await page.locator('.chat-list button.entry[aria-current="true"] .entry-title').textContent().catch(() => null)) === 'Fix the flaky login test', 'Chats to mark the chat in front');
+
+  await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).click();
+  await eventually(async () => (await tabs(page)).length === 2, 'a second new chat to get a tab of its own');
+  await startChat(page, 'Explain the build');
+  const build = await chatIdOf(page, 'Explain the build');
+  await eventually(async () => JSON.stringify((await tabs(page)).map((tab) => [tab.title, tab.front])) === JSON.stringify([['Fix the flaky login test', false], ['Explain the build', true]]), 'two tabs, each named by its chat');
+  assert.equal(await page.locator('main .chat-list').count(), 0, 'a Chat panel shows one chat and no list');
+
   const entries = page.locator('.chat-list button.entry');
   assert.deepEqual(await entries.locator('.entry-title').allTextContents(), ['Explain the build', 'Fix the flaky login test']);
   await entries.nth(1).click();
   await page.locator('.conversation-header h2', { hasText: 'Fix the flaky login test' }).waitFor();
-  await eventually(async () => (await entries.nth(1).getAttribute('aria-current')) === 'true' && (await entries.nth(0).getAttribute('aria-current')) === null, 'the list to mark the chat the Chat panel shows');
-  await shot(page, 'deck-two-panels');
-  await page.getByRole('button', { name: 'More' }).click();
-  await page.getByRole('menuitem', { name: 'Remove', exact: true }).click();
+  const pressed = (await openedIn(page)).at(-1)!;
+  assert.deepEqual({ panelId: pressed.panelId, key: pressed.key, values: pressed.values, title: pressed.title, created: pressed.answer.value?.created },
+    { panelId: 'chat', key: login, values: { chat: login, sessionId: '', new: false }, title: 'Fix the flaky login test', created: false }, 'a chat opens keyed by its id and titled with its name, and the tab already on it comes forward');
+  assert.deepEqual((await tabs(page)).map((tab) => [tab.key, tab.front]), [[login, true], [build, false]]);
+  await eventually(async () => (await entries.nth(1).getAttribute('aria-current')) === 'true' && (await entries.nth(0).getAttribute('aria-current')) === null, 'Chats to mark the chat whose tab is in front');
+  await shot(page, 'deck-tabs');
+
+  await page.evaluate("window.pressTab('Explain the build')");
   await page.locator('.conversation-header h2', { hasText: 'Explain the build' }).waitFor();
-  await eventually(async () => (await page.locator('.chat-list button.entry[aria-current="true"] .entry-title').textContent()) === 'Explain the build', 'the list to mark the chat shown after the other was removed');
+  await eventually(async () => (await entries.nth(0).getAttribute('aria-current')) === 'true', 'Chats to follow the tab the person pressed');
+  assert.equal(await page.locator('.conversation-header h2').count(), 1, 'each tab shows the chat it was opened on, and none switched');
+
+  await page.locator('main').getByRole('button', { name: 'New chat' }).click();
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  assert.deepEqual((await tabs(page)).map((tab) => [tab.title, tab.front]), [['Fix the flaky login test', false], ['Explain the build', false], ['New chat', true]], 'New chat pressed in a chat opens a tab, and the chat keeps its own');
+  await page.evaluate("window.pressTab('Explain the build')");
+  await page.locator('.conversation-header h2', { hasText: 'Explain the build' }).waitFor();
   await page.close();
 });
 
-test('Chats shows a chat in the Chat panel of its Deck by that panel\'s own field, the Chat panel keeps its fields true to what it shows, and Chats marks what they name', {}, async () => {
+test('a tab follows its chat\'s name, and one whose chat is removed stays, on no chat', {}, async () => {
   const page = await open('deck');
-  await page.getByRole('heading', { name: 'New chat' }).waitFor();
-  for (const prompt of ['Fix the flaky login test', 'Explain the build']) {
-    await page.getByLabel('Prompt', { exact: true }).fill(prompt);
-    await page.getByLabel('Prompt', { exact: true }).press('Enter');
-    await page.locator('[data-part="user"]', { hasText: prompt }).waitFor();
-    await page.evaluate('window.finish()');
-    await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).click();
-    await page.getByRole('heading', { name: 'New chat' }).waitFor();
-  }
-  const chatIdOf = (title: string) => page.evaluate<string>(`(async () => { for (const key of (await window.installation.store.list('chats/')).value) { const chat = (await window.installation.store.getJson(key)).value; if (chat.title === ${JSON.stringify(title)}) return chat.id; } return ''; })()`);
-  const fields = () => page.evaluate<Record<string, unknown>>("window.deck.instances.find((instance) => instance.panelId === 'chat').values");
-  assert.deepEqual(await fields(), { chat: '', sessionId: '' }, 'on a new chat\'s form the Chat panel names no chat');
-  const entries = page.locator('.chat-list button.entry');
-  await entries.nth(1).click();
+  await startChat(page, 'Fix the flaky login test');
+  await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).click();
+  await startChat(page, 'Explain the build');
+  await page.evaluate("window.modalAnswers.push({ title: 'How the build works' })");
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
+  await page.locator('.conversation-header h2', { hasText: 'How the build works' }).waitFor();
+  await eventually(async () => JSON.stringify((await tabs(page)).map((tab) => tab.title)) === JSON.stringify(['Fix the flaky login test', 'How the build works']), 'the tab to take the chat\'s new name');
+
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Remove', exact: true }).click();
+  await page.getByText('This chat no longer exists.').waitFor();
+  await eventually(async () => JSON.stringify((await tabs(page)).map((tab) => [tab.title, tab.front])) === JSON.stringify([['Fix the flaky login test', false], ['Chat', true]]), 'the tab to stay, named by its panel, and no other tab to change');
+  assert.equal(await page.locator('.chat-list button.entry[aria-current="true"]').count(), 0, 'Chats marks none');
+  assert.deepEqual(await page.locator('.chat-list .entry-title').allTextContents(), ['Fix the flaky login test']);
+  await page.locator('.chat-list button.entry').first().click();
   await page.locator('.conversation-header h2', { hasText: 'Fix the flaky login test' }).waitFor();
-  const login = await chatIdOf('Fix the flaky login test');
-  const shown = await page.evaluate<{ panelId: string; values: Record<string, unknown>; options: Record<string, unknown> }[]>('window.deck.shown');
-  assert.deepEqual(shown.at(-1), { panelId: 'chat', values: { chat: login }, options: { key: login } }, 'a chat is shown by the Chat panel\'s own field, keyed by the chat');
-  await eventually(async () => (await entries.nth(1).getAttribute('aria-current')) === 'true', 'Chats to mark the chat the Chat panel names');
-  await page.locator('main').getByRole('button', { name: 'New chat' }).click();
-  await page.getByRole('heading', { name: 'New chat' }).waitFor();
-  await eventually(async () => JSON.stringify(await fields()) === JSON.stringify({ chat: '', sessionId: '' }) && (await page.locator('.chat-list button.entry[aria-current="true"]').count()) === 0, 'the Chat panel to clear its fields on a new chat, and Chats to mark none');
-  await entries.nth(0).click();
-  await page.locator('.conversation-header h2', { hasText: 'Explain the build' }).waitFor();
-  const sessionId = await page.evaluate<string>(`(async () => (await window.installation.store.getJson('chats/' + ${JSON.stringify(login)})).value.sessionId)()`);
-  await page.evaluate(`window.setPanelValues({ chat: '', sessionId: ${JSON.stringify(sessionId)} })`);
-  await page.locator('.conversation-header h2', { hasText: 'Fix the flaky login test' }).waitFor();
-  await eventually(async () => JSON.stringify(await fields()) === JSON.stringify({ chat: login, sessionId: '' }), 'a session opened by its id to show as the chat that runs it, named so in the fields');
+  assert.equal((await tabs(page)).length, 2, 'the other chat\'s own tab came forward');
+  await page.close();
+});
+
+test('in a single Target what is pressed takes the place of what shows, in the one panel there', {}, async () => {
+  const page = await open('deck-single');
+  await startChat(page, 'Fix the flaky login test');
+  const login = await chatIdOf(page, 'Fix the flaky login test');
   await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).click();
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  assert.deepEqual((await tabs(page)).map((tab) => tab.title), ['New chat'], 'the new chat\'s form took the chat\'s place');
+  await startChat(page, 'Explain the build');
+  const build = await chatIdOf(page, 'Explain the build');
+  assert.deepEqual(await tabs(page), [{ panelId: 'chat', key: build, title: 'Explain the build', front: true }]);
+  await page.locator('.chat-list button.entry').nth(1).click();
+  await page.locator('.conversation-header h2', { hasText: 'Fix the flaky login test' }).waitFor();
+  assert.deepEqual(await tabs(page), [{ panelId: 'chat', key: login, title: 'Fix the flaky login test', front: true }], 'the panel there was handed the key, the values and the title');
+  assert.equal(await page.evaluate<number>("window.deck.instances.filter((instance) => instance.panelId === 'chat').length"), 1);
+  assert.equal(await page.evaluate<string>("window.deck.instances.find((instance) => instance.panelId === 'chat').instanceId"), 'instance-2', 'and was not mounted again');
+  await eventually(async () => (await page.locator('.chat-list button.entry[aria-current="true"] .entry-title').textContent().catch(() => null)) === 'Fix the flaky login test', 'Chats to mark it');
+
+  const sessionId = await page.evaluate<string>(`(async () => (await window.installation.store.getJson('chats/' + ${JSON.stringify(build)})).value.sessionId)()`);
+  await page.evaluate(`window.setPanelValues({ chat: '', sessionId: ${JSON.stringify(sessionId)} })`);
+  await page.locator('.conversation-header h2', { hasText: 'Explain the build' }).waitFor();
+  await eventually(async () => JSON.stringify(await page.evaluate("window.deck.instances.find((instance) => instance.panelId === 'chat').values")) === JSON.stringify({ chat: build, sessionId: '', new: false }), 'a session set by its id to show as the chat that runs it, named so in the values');
+  await page.close();
+});
+
+test('on a Surface that cannot show the Chat panel, a chat opens in the compact one, each as its own tab', {}, async () => {
+  const page = await open('deck-touch', { width: 820, height: 780 });
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  const asked = await openedIn(page);
+  assert.deepEqual(asked.map((each) => [each.panelId, each.answer.ok, each.answer.unavailable ?? false]), [['chat', false, true], ['chat-compact', true, false]], 'Chat is asked for first, then the compact panel on the same key');
+  assert.equal(asked[0]!.key, asked[1]!.key);
+  await startChat(page, 'Check on the nightly build');
+  await eventually(async () => JSON.stringify((await tabs(page)).map((tab) => [tab.panelId, tab.title])) === JSON.stringify([['chat-compact', 'Check on the nightly build']]), 'the compact tab to be named by its chat');
+  await page.close();
+});
+
+test('with no Target in its Deck, a Chat panel a person placed shows what is chosen in it, in place', {}, async () => {
+  const page = await open('compact', { width: 390, height: 780 });
+  await page.getByRole('heading', { name: 'Chats' }).waitFor();
+  await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).click();
+  await startChat(page, 'Check on the nightly build');
+  await page.getByRole('button', { name: 'Back to chats' }).click();
+  await page.getByRole('heading', { name: 'Chats' }).waitFor();
+  await page.locator('.chat-list button.entry').first().click();
+  await page.locator('.conversation-header h2', { hasText: 'Check on the nightly build' }).waitFor();
+  assert.deepEqual(await openedIn(page), [], 'a panel outside every Target opens nothing');
+  assert.equal(await page.evaluate<number>('window.deck.instances.length'), 1);
+  assert.deepEqual(await page.evaluate<string[]>('window.deck.titled.map((each) => each.title)'), ['', 'New chat', 'Check on the nightly build', '', 'Check on the nightly build'], 'its tab says what it shows, and its panel\'s title while it shows its list');
   await page.close();
 });

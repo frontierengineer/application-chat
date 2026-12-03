@@ -8,17 +8,35 @@ Applications, written against Frontier's Application Interface
 
 Chat contributes three **panels** a person places in a deck. **Chats** lists
 the chats and the other public sessions, to find one by its words and start a
-new one; it fits 240 by 320. **Chat** shows one chat, its conversation and
-composer; it needs a keyboard and at least 320 by 360 pixels, so a phone
-shows it. A chat chosen in Chats is shown in the Chat panel of the same deck,
-the one already on it if there is one, else one is placed there. A Chat panel keeps its values true to
-what it shows, the chat or a session no chat runs, so the deck keeps it and
-Chats marks it, deck by deck. **Compact chat** shows the list or one chat, with
-targets sized for a finger; it fits 320 by 400 and works by touch. A Chat
-panel can be set, in its deck, to open on one chat, and the actions bring
-whichever the deck shown holds forward.
+new one; it fits 240 by 320. It opens what is pressed in it, so it is never
+itself in a target, the area of a deck a person marks for what opens. **Chat**
+shows one chat, its conversation and composer; it needs a keyboard and at
+least 320 by 360 pixels, so a phone with a keyboard shows it. **Compact chat**
+shows the list or one chat, with targets sized for a finger; it fits 320 by
+400 and works by touch.
 
-The **Chats + Conversation** deck preset places Chats beside Chat.
+A chat pressed in Chats opens in a target of the same deck, keyed by the
+chat's id and titled with its name. In a multi target it is a tab: the tab
+already open on that chat comes forward, or a new one is added. In a single
+target it takes the place of what the target showed. It opens in the Chat
+panel, or in the compact one where the surface cannot show Chat. A new chat
+opens the same way, on a fresh id that the chat takes when its first prompt
+is sent, so the tab that asked is the tab of the chat it started. A form not
+yet sent is opened again rather than a second one beside it.
+
+Each Chat panel shows the chat it was opened on and names its tab by it,
+following a rename. In a target, choosing another chat or a new one inside a
+Chat panel opens that one, so no tab changes which chat it shows unless a
+single target hands it another. A tab whose chat was removed stays, on no
+chat, until the person closes it: a panel never closes its own tab. A Chat
+panel keeps its values true to what it shows, so the deck keeps it and Chats
+marks the chat in front. A Chat panel a person places outside every target
+can be set, in its deck, to one chat; set to none it shows the last one chosen
+in such a panel, and what is chosen in it shows in place. The actions open in
+a target of the deck shown, and say why where it has none.
+
+The **Chats + Conversation** deck preset places Chats beside a multi target
+named Chat, which starts empty.
 
 - **Starting a chat** takes one prompt. Chat picks a runtime that is ready on a
   connected worker, remembering the last choice on each surface. Options choose
@@ -66,7 +84,7 @@ Agents and other Applications call them too.
 
 | Method | What it does |
 | --- | --- |
-| `create-chat` | Starts a chat on a runtime and worker, optionally in a workspace, and sends its first prompt. |
+| `create-chat` | Starts a chat on a runtime and worker, optionally in a workspace and on an id the caller chose, and sends its first prompt. |
 | `prompt-chat` | Sends a prompt, resuming a released chat first. |
 | `resume-chat` | Starts a released chat again on a fresh session. |
 | `release-chat` | Stops a chat's agent and frees its slot, keeping the conversation. |
@@ -84,7 +102,7 @@ source lists the chats for their inputs.
 | `contributions.json` | The Application as data. |
 | `host.ts`, `src/host/chats.ts` | The methods. |
 | `surface.ts`, `src/actions.ts` | The surface registration and its actions. |
-| `src/link.ts` | How the panels on one Surface ask each other to show a chat and say what they show. |
+| `src/link.ts` | How a chat is opened in a target of the deck, on which key, values and title, and how Chats learns what the Chat panels show. |
 | `src/view/` | The panels: the list, the new chat form, the conversation and the composer. |
 | `src/shared.ts` | The chat record and the methods' input and output. |
 | `translations.json` | Every word a person reads, by token. |

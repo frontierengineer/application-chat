@@ -31,29 +31,96 @@ function live(): { session: FakeSession; turnId: string } | undefined {
 const preferences = new Map<string, unknown>();
 const clipboard: string[] = [];
 const modalAnswers: unknown[] = [];
-// The Shell's Deck, as a panel of Chat sees it: its panel instances with their fields' values, show and
-// setValues merging values into them, the Deck's state shared among them, and onChange told of every change.
+// The Shell's Deck, as a panel of Chat sees it: the Chats panel placed beside a Target, single or multi, that
+// holds what is opened. `open` brings forward the tab opened on the key or adds one, or in a single Target hands
+// the panel there the key, the values and the title; each instance keeps its key and its title; setValues merges
+// and setTitle names the tab; onChange is told of every change. Only the tab in front of the Target is in the
+// document, as only it is seen.
 type Values = Record<string, unknown>;
-interface Instance { instanceId: string; panelId: string; values: Values; front: boolean; heard: ((values: Values) => void)[] }
+type SurfaceType = 'workstation' | 'touch';
+interface Instance { instanceId: string; panelId: string; values: Values; front: boolean; key: string; title: string; targetId: string; heard: ((values: Values) => void)[]; root: Element | null }
+const TARGET = 'target-1';
 const deck = {
+  // null for a Deck with no Target.
+  mode: null as 'single' | 'multi' | null,
+  surface: 'workstation' as SurfaceType,
   instances: [] as Instance[],
-  shown: [] as { panelId: string; values: Values; options: Values }[],
-  state: new Map<string, unknown>(),
-  stateWatchers: [] as { instanceId: string; key: string; handler: (value: unknown) => void }[],
+  opened: [] as { panelId: string; key: string; values: Values | null; title: string; answer: unknown }[],
+  titled: [] as { instanceId: string; title: string }[],
   changeWatchers: [] as ((panels: unknown[]) => void)[],
+  minted: 0,
+  // What the Target's row of tabs says.
+  tabs: () => deck.instances.filter((instance) => instance.targetId !== '').map(({ panelId, key, title, front }) => ({ panelId, key, title: title || panelTitles[panelId], front })),
 };
-const listed = () => deck.instances.map(({ instanceId, panelId, values, front }) => ({ instanceId, panelId, values: { ...values }, front }));
+const panelTitles: Record<string, string> = { chats: 'Chats', chat: 'Chat', 'chat-compact': 'Compact chat' };
+const listed = () => deck.instances.map(({ instanceId, panelId, values, front, key, title, targetId }) => ({ instanceId, panelId, values: { ...values }, front, key, title: title || panelTitles[panelId], targetId }));
 const changed = () => { const panels = listed(); for (const watcher of deck.changeWatchers) watcher(panels); };
-const give = (instance: Instance, values: Values) => {
-  instance.values = { ...instance.values, ...values };
-  changed();
+const hand = (instance: Instance, values: Values) => {
+  instance.values = { ...values };
   for (const handler of instance.heard) handler({ ...instance.values });
 };
+// Draws the Target: the tab in front is in the document, after the panels placed outside it.
+const arrange = () => {
+  for (const instance of deck.instances) {
+    if (instance.targetId === '' || instance.root === null) continue;
+    if (instance.front) document.body.append(instance.root);
+    else instance.root.remove();
+  }
+};
+const bring = (instance: Instance) => {
+  for (const each of deck.instances) if (each.targetId === instance.targetId) each.front = each === instance;
+  arrange();
+};
 
-function surfaceContext(type: 'workstation' | 'touch', panelId: string, values: Values = {}): SurfaceContext & { lifecycle: unknown } {
-  const ok = { ok: true as const, value: undefined };
-  const self: Instance = { instanceId: `instance-${panelId}`, panelId, values: { ...values }, front: true, heard: [] };
+function mount(type: SurfaceType, panelId: 'chats' | 'chat' | 'chat-compact', place: { values?: Values; key?: string; title?: string; targetId?: string } = {}): Instance {
+  deck.minted += 1;
+  const self: Instance = { instanceId: `instance-${deck.minted}`, panelId, values: { ...place.values }, front: true, key: place.key ?? '', title: place.title ?? '', targetId: place.targetId ?? '', heard: [], root: null };
   deck.instances.push(self);
+  const mounted = surface.panels[panelId].mount(surfaceContext(type, self) as never);
+  // The view puts its root in the document before it first waits.
+  self.root = document.body.lastElementChild;
+  void mounted;
+  if (self.targetId !== '') bring(self);
+  return self;
+}
+
+async function openPanel(type: SurfaceType, panelId: string, request: { key: string; values?: Values; title?: string }): Promise<unknown> {
+  const answer = ((): unknown => {
+    if (panelId !== 'chat' && panelId !== 'chat-compact') return { ok: false, retriable: false, field: 'panelId', message: `Chat offers no Panel called ${panelId}.` };
+    if (typeof request.key !== 'string' || request.key === '' || request.key.length > 200) return { ok: false, retriable: false, field: 'key', message: 'A Panel opens on a key of 1 to 200 characters.' };
+    if ((request.title ?? '').length > 120) return { ok: false, retriable: false, field: 'title', message: 'A title is at most 120 characters.' };
+    if (panelId === 'chat' && type === 'touch') return { ok: false, unavailable: true, message: 'Chat needs a keyboard, and this Surface has none.' };
+    if (deck.mode === null) return { ok: false, unavailable: true, message: 'This Deck has no Target for Chat to open in.' };
+    const there = deck.instances.filter((instance) => instance.targetId === TARGET);
+    const found = there.find((instance) => instance.panelId === panelId && instance.key === request.key);
+    if (found) {
+      if (request.title) found.title = request.title;
+      bring(found);
+      if (request.values && JSON.stringify(request.values) !== JSON.stringify(found.values)) hand(found, request.values);
+      return { ok: true, value: { instanceId: found.instanceId, targetId: TARGET, created: false } };
+    }
+    if (deck.mode === 'single' && there[0]?.panelId === panelId) {
+      const shown = there[0];
+      shown.key = request.key;
+      shown.title = request.title ?? '';
+      hand(shown, request.values ?? {});
+      return { ok: true, value: { instanceId: shown.instanceId, targetId: TARGET, created: false } };
+    }
+    if (deck.mode === 'single') {
+      for (const gone of there) gone.root?.remove();
+      deck.instances = deck.instances.filter((instance) => instance.targetId !== TARGET);
+    }
+    const placed = mount(type, panelId, { values: request.values ?? {}, key: request.key, title: request.title ?? '', targetId: TARGET });
+    return { ok: true, value: { instanceId: placed.instanceId, targetId: TARGET, created: true } };
+  })();
+  deck.opened.push({ panelId, key: request.key, values: request.values ?? null, title: request.title ?? '', answer });
+  changed();
+  return answer;
+}
+
+function surfaceContext(type: SurfaceType, self: Instance): SurfaceContext & { lifecycle: unknown } {
+  const ok = { ok: true as const, value: undefined };
+  const panelId = self.panelId;
   return {
     ...installation.context(translations.en),
     currentSurface: { id: 'surface-1', title: () => 'Work laptop', type, language: () => 'en-US', inputs: () => (type === 'touch' ? ['touch'] : ['pointer', 'keyboard']) },
@@ -66,28 +133,22 @@ function surfaceContext(type: 'workstation' | 'touch', panelId: string, values: 
     cursor: { insertText: async () => ok },
     panels: {
       update: async () => ok,
-      show: async (shownId: string, given: Values = {}, options: Values = {}) => {
-        deck.shown.push({ panelId: shownId, values: given, options });
-        const target = deck.instances.find((instance) => instance.panelId === shownId);
-        if (!target) return { ok: false, unavailable: true, message: 'No such panel in the deck.' };
-        give(target, given);
-        return ok;
-      },
-      open: async () => ({ ok: false, unavailable: true, message: 'Nothing opens that here.' }),
+      open: (openedId: string, request: { key: string; values?: Values; title?: string }) => openPanel(type, openedId, request),
       inDeck: async () => ({ ok: true, value: listed() }),
       onChange: (handler: (panels: unknown[]) => void) => { deck.changeWatchers.push(handler); return { unsubscribe() {} }; },
     },
-    panel: { setValues: async (given: Values) => { self.values = { ...self.values, ...given }; changed(); return ok; } },
-    deck: {
-      state: {
-        get: async (key: string) => ({ ok: true, value: deck.state.get(key) ?? null }),
-        set: async (key: string, value: unknown) => {
-          deck.state.set(key, structuredClone(value));
-          for (const watcher of deck.stateWatchers) if (watcher.key === key && watcher.instanceId !== self.instanceId) watcher.handler(structuredClone(value));
-          return ok;
-        },
-        watch: (key: string, handler: (value: unknown) => void) => { deck.stateWatchers.push({ instanceId: self.instanceId, key, handler }); return { unsubscribe() {} }; },
+    panel: {
+      setValues: async (given: Values) => { self.values = { ...self.values, ...given }; changed(); return ok; },
+      setTitle: async (title: string) => {
+        if (title.length > 120) return { ok: false, retriable: false, field: 'title', message: 'A title is at most 120 characters.' };
+        self.title = title;
+        deck.titled.push({ instanceId: self.instanceId, title });
+        changed();
+        return ok;
       },
+    },
+    deck: {
+      state: { get: async () => ({ ok: true, value: null }), set: async () => ok, watch: () => ({ unsubscribe() {} }) },
       publish: async () => ok,
       subscribe: () => ({ unsubscribe() {} }),
     },
@@ -112,24 +173,36 @@ Object.assign(window, {
   clipboard,
   modalAnswers,
   deck,
-  // A person or another Application setting the Chat panel's fields in the Deck.
-  setPanelValues: (values: Values) => { const target = deck.instances.find((instance) => instance.panelId !== 'chats'); if (target) give(target, values); },
-  // A deck holding the Chats panel beside a Chat panel on one Surface, each its own view; the compact panel alone;
-  // or the Chat panel alone on a touch Surface, as a phone shows one panel of a Deck at a time.
-  mountView: async (layout: 'deck' | 'compact' | 'phone', values: Record<string, unknown> = {}) => {
-    if (layout === 'compact') {
-      await surface.panels['chat-compact'].mount(surfaceContext('touch', 'chat-compact', values) as never);
+  // A person setting the fields of the Chat panel in front, in its Deck.
+  setPanelValues: (values: Values) => {
+    const target = deck.instances.find((instance) => instance.panelId !== 'chats' && instance.front);
+    if (!target) return;
+    hand(target, { ...target.values, ...values });
+    changed();
+  },
+  // A person pressing a tab of the Target, by what it says.
+  pressTab: (title: string) => {
+    const tab = deck.instances.find((instance) => instance.targetId !== '' && (instance.title || panelTitles[instance.panelId]) === title);
+    if (!tab) return false;
+    bring(tab);
+    changed();
+    return true;
+  },
+  // Chat's deck preset on a workstation, the Chats panel beside a Target, multi as the preset makes it or single;
+  // that deck on a touch Surface, which shows no panel that needs a keyboard; the compact panel alone, or the Chat
+  // panel alone, in a Deck with no Target, as a person placed it.
+  mountView: async (layout: 'deck' | 'deck-single' | 'deck-touch' | 'compact' | 'phone', values: Record<string, unknown> = {}) => {
+    if (layout === 'compact' || layout === 'phone') {
+      deck.surface = 'touch';
+      mount('touch', layout === 'compact' ? 'chat-compact' : 'chat', { values });
       return;
     }
-    if (layout === 'phone') {
-      await surface.panels.chat.mount(surfaceContext('touch', 'chat', values) as never);
-      return;
-    }
+    deck.mode = layout === 'deck-single' ? 'single' : 'multi';
+    deck.surface = layout === 'deck-touch' ? 'touch' : 'workstation';
     const style = document.createElement('style');
     style.textContent = 'body { display: grid; grid-template-columns: 300px minmax(0, 1fr); }';
     document.head.append(style);
-    await surface.panels.chats.mount(surfaceContext('workstation', 'chats') as never);
-    await surface.panels.chat.mount(surfaceContext('workstation', 'chat', values) as never);
+    mount(deck.surface, 'chats');
   },
   stream: (text: string) => {
     const turn = live();

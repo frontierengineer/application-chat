@@ -35,6 +35,8 @@ export type WorkspaceChoice =
   | { workspaceProvisionerId: string; name?: string; base?: string };
 
 export interface CreateChatInput {
+  // The id the chat takes, chosen by a view that opened its tab first; one is made when absent.
+  chatId?: string;
   runtimeId: string;
   workerId: string;
   title?: string;

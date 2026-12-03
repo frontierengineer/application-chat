@@ -216,6 +216,9 @@ export async function createChat(context: MethodCallContext, input: Record<strin
   if (workspace === null) return bad(context, 'workspace', 'error.workspace_shape');
   const prompt = input.prompt === undefined || input.prompt === '' ? undefined : readPrompt(input.prompt);
   if (prompt === null) return bad(context, 'prompt', 'error.prompt_shape');
+  // A view that opened the new chat's tab before it started names the id, so the tab is the chat's own.
+  const chatId = optionalString(input, 'chatId');
+  if (chatId === null || (chatId !== undefined && !/^[A-Za-z0-9_-]{1,64}$/.test(chatId))) return bad(context, 'chatId', 'error.chat_id_shape');
 
   const runtime = await context.runtimes.get(runtimeId);
   if (!runtime.ok) return runtime.unavailable ? runtime : failure(t(context, 'error.no_such_runtime', { runtimeId }), false, 'runtimeId');
@@ -235,7 +238,7 @@ export async function createChat(context: MethodCallContext, input: Record<strin
   }
 
   const chat: ChatRecord = {
-    id: newId(),
+    id: chatId ?? newId(),
     title: title ?? titleFrom(prompt, t(context, 'chat.untitled', { runtime: runtime.value.title })),
     runtimeId,
     workerId,
@@ -252,7 +255,7 @@ export async function createChat(context: MethodCallContext, input: Record<strin
     startFailure: null,
   };
   const saved = await save(context, chat, null);
-  if (!saved.ok) return saved;
+  if (!saved.ok) return chatId !== undefined && !saved.unavailable && saved.retriable ? bad(context, 'chatId', 'error.chat_exists') : saved;
   const started = firstStart(context, chat, provisioned, prompt);
   if (!wantsWait(input)) {
     void started;

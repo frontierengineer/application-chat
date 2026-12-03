@@ -1,65 +1,74 @@
-import type { DeckPanel, OpenOptions, PanelContext, PanelValues, Result, Subscription, SurfaceContext } from '../../application';
+import type { DeckPanel, OpenRequest, OpenedPanel, PanelContext, PanelValues, Result, Subscription, SurfaceContext } from '../../application';
+import { newId } from './shared.ts';
 
-// What a Chat panel shows: a new chat's form, a chat by its id, or another session as `session:` and its id.
+// What a Chat panel shows and is opened on: a chat by its id, or another session as `session:` and its id.
 export type Target = string;
 
-// A new chat's form has no field of the Chat panel to carry it, so the ask is the Deck's state, heard by the
-// Chat panels there and read once by one mounted just after.
-const ASKED = 'open';
-const ASK_HOLDS_MILLISECONDS = 15_000;
+// The panels that show one chat: Chat, and Compact chat where a Surface cannot show Chat.
+export type ChatPanelId = 'chat' | 'chat-compact';
 
-function valuesOf(target: Target): PanelValues {
-  if (target === 'new') return {};
-  if (target.startsWith('session:')) return { sessionId: target.slice('session:'.length) };
-  return { chat: target };
+const MOST_TITLE = 120;
+
+function clipped(title: string): string {
+  return title.length > MOST_TITLE ? `${title.slice(0, MOST_TITLE - 1).trimEnd()}…` : title;
 }
 
-// The Chat panel's fields as they name what it shows: a chat, or a session no chat runs, or neither.
+// A Chat panel's values as they name what it shows: a chat, a session no chat runs, or neither. `new` marks a
+// chat not started yet, whose id is already chosen.
 export function fieldsOf(target: Target | null): PanelValues {
-  if (target === null || target === 'new') return { chat: '', sessionId: '' };
-  if (target.startsWith('session:')) return { chat: '', sessionId: target.slice('session:'.length) };
-  return { chat: target, sessionId: '' };
+  if (target === null) return { chat: '', sessionId: '', new: false };
+  if (target.startsWith('session:')) return { chat: '', sessionId: target.slice('session:'.length), new: false };
+  return { chat: target, sessionId: '', new: false };
 }
 
-// What a Chat panel in the Deck shows, read from its fields.
+// A new chat's form, as a Chat panel's values: the id the chat takes once it starts.
+export function fieldsOfNew(chatId: string): PanelValues {
+  return { chat: chatId, sessionId: '', new: true };
+}
+
+// What a Chat panel in the Deck shows, read from its values; null for a new chat's form and for none.
 export function targetOfFields(values: PanelValues): Target | null {
+  if (values.new === true) return null;
   if (typeof values.chat === 'string' && values.chat !== '') return values.chat;
   if (typeof values.sessionId === 'string' && values.sessionId !== '') return `session:${values.sessionId}`;
   return null;
 }
 
-// From the Chats panel or an action: shows the target in a Chat panel of the Deck, the one already on it when
-// there is one; on a Surface that places no panel by itself, in the compact panel the Deck holds.
-export async function openInChat(context: SurfaceContext, target: Target): Promise<Result> {
-  if (target === 'new') {
-    const asked = await context.deck.state.set(ASKED, { target, at: Date.now() });
-    if (!asked.ok) return asked;
-  }
-  const options: OpenOptions = target === 'new' ? {} : { key: target };
-  const shown = await context.panels.show('chat', valuesOf(target), options);
-  if (shown.ok || !shown.unavailable) return shown;
-  return context.panels.show('chat-compact', valuesOf(target), options);
+// Opening a chat or a session: keyed by what it is, so a Target never holds it twice, and titled with its name.
+export function requestFor(target: Target, title: string): OpenRequest {
+  return { key: target, values: fieldsOf(target), title: clipped(title) };
 }
 
-// In a Chat panel: a new chat's form asked for by another of Chat's panels in the Deck, now or just before it mounted.
-export function onAskedNew(context: PanelContext, handler: () => void): Subscription {
-  const heard = (value: unknown): boolean => {
-    const ask = value as { target?: unknown; at?: unknown } | null;
-    return ask !== null && typeof ask === 'object' && ask.target === 'new' && typeof ask.at === 'number' && Date.now() - ask.at < ASK_HOLDS_MILLISECONDS;
-  };
-  void context.deck.state.get(ASKED).then((asked) => {
-    if (asked.ok && heard(asked.value)) handler();
-  });
-  return context.deck.state.watch(ASKED, (value) => {
-    if (heard(value)) handler();
-  });
+// Opening a new chat's form. Its key is the id the chat takes once it starts, so the tab that asked the first
+// prompt is the tab of the chat it started. A form already open in a Target and not yet sent is opened again
+// rather than a second one beside it.
+export async function requestForNew(context: SurfaceContext, title: string): Promise<OpenRequest> {
+  const held = await context.panels.inDeck();
+  const waiting = held.ok ? held.value.find((panel) => panel.targetId !== '' && panel.key !== '' && panel.values.new === true && panel.values.chat === panel.key) : undefined;
+  const chatId = waiting?.key ?? newId();
+  return { key: chatId, values: fieldsOfNew(chatId), title: clipped(title) };
 }
 
-// In the Chats panel: what the Chat panels of this Deck show, the one in front of its stack first.
+// From the Chats panel, an action or a Chat panel: opens it in a Target of the Deck, where a multi Target brings
+// forward the tab already on that key or adds one, and a single Target shows it in place of what it showed. It
+// opens in the Chat panel, or in the compact one where the Surface cannot show Chat.
+export async function openInChat(context: SurfaceContext, request: OpenRequest, panelId: ChatPanelId = 'chat'): Promise<Result<OpenedPanel>> {
+  const opened = await context.panels.open(panelId, request);
+  if (opened.ok || !opened.unavailable || panelId === 'chat-compact') return opened;
+  return context.panels.open('chat-compact', request);
+}
+
+// In a Chat panel: whether its instance is in a Target, where showing another chat is opening it.
+export async function inTarget(context: PanelContext): Promise<boolean> {
+  const held = await context.panels.inDeck();
+  return held.ok && held.value.some((panel) => panel.instanceId === context.instance.instanceId && panel.targetId !== '');
+}
+
+// In the Chats panel: what the Chat panels of this Deck show, one in front of its stack in a Target first.
 export function onChatShown(context: PanelContext, handler: (target: Target | null) => void): Subscription {
   const pick = (panels: readonly DeckPanel[]): Target | null => {
-    const chats = panels.filter((panel) => panel.panelId === 'chat');
-    const shown = chats.find((panel) => panel.front) ?? chats[0];
+    const chats = panels.filter((panel) => panel.panelId === 'chat' || panel.panelId === 'chat-compact');
+    const shown = chats.find((panel) => panel.front && panel.targetId !== '') ?? chats.find((panel) => panel.front) ?? chats[0];
     return shown === undefined ? null : targetOfFields(shown.values);
   };
   void context.panels.inDeck().then((panels) => {

@@ -24,6 +24,8 @@ export interface NewChatHost extends ViewEnvironment {
   layout: 'wide' | 'compact';
   defaults(): NewChatDefaults;
   saveDefaults(defaults: NewChatDefaults): void;
+  // The id the chat takes: the one this form's tab was opened on.
+  chatId: string;
   created(chatId: string, prompt: string): void;
   // The runtimes as this form last listed them, so the list beside it names them too.
   runtimesListed(runtimes: Runtime[]): void;
@@ -370,7 +372,7 @@ export class NewChatForm {
       return;
     }
     const prompt = this.prompt.value;
-    const input: CreateChatInput = { runtimeId: this.runtimeId, workerId: this.workerId, prompt, wait: false };
+    const input: CreateChatInput = { chatId: this.host.chatId, runtimeId: this.runtimeId, workerId: this.workerId, prompt, wait: false };
     if (this.title.value.trim() !== '') input.title = this.title.value.trim();
     if (this.modelId !== '') input.model = { modelId: this.modelId, settings: this.settings };
     if (this.definition.value !== '') input.agentDefinitionId = this.definition.value;

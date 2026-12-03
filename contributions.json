@@ -9,21 +9,22 @@
       {
         "id": "chats",
         "title": "Chats",
-        "description": "Your chats with agents and the other public sessions: find one and open it in Chat, or start a new one.",
+        "description": "Your chats with agents and the other public sessions: find one and open it in a target of the deck, or start a new one.",
         "icon": [{ "d": "M4 6h16M4 12h16M4 18h10", "kind": "outline" }],
         "minWidth": 240,
-        "minHeight": 320
+        "minHeight": 320,
+        "opens": ["chat", "chat-compact"]
       },
       {
         "id": "chat",
         "title": "Chat",
-        "description": "One chat with an agent: its conversation, as it runs, and the composer. Opens the chat chosen in Chats.",
+        "description": "One chat with an agent: its conversation, as it runs, and the composer. Opens on the chat chosen in Chats, its tab named by the chat.",
         "icon": [{ "d": "M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H9l-4 3.5V6a1 1 0 0 1 1-1z", "kind": "outline" }],
         "minWidth": 320,
         "minHeight": 360,
         "inputs": ["keyboard"],
         "fields": [
-          { "type": "select", "key": "chat", "label": "Chat", "description": "The chat this panel opens on. Empty opens on the last one you chose.", "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "chats" }, "noneLabel": "The last one chosen", "emptyHint": "There are no chats yet." }
+          { "type": "select", "key": "chat", "label": "Chat", "description": "The chat this panel shows. Empty shows the last one you chose in a panel placed like this one.", "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "chats" }, "noneLabel": "The last one chosen", "emptyHint": "There are no chats yet." }
         ]
       },
       {
@@ -43,7 +44,7 @@
         "minWidth": 320,
         "minHeight": 400,
         "fields": [
-          { "type": "select", "key": "chat", "label": "Chat", "description": "The chat this panel opens on. Empty opens on the last one you chose.", "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "chats" }, "noneLabel": "The last one chosen", "emptyHint": "There are no chats yet." }
+          { "type": "select", "key": "chat", "label": "Chat", "description": "The chat this panel shows. Empty shows the last one you chose in a panel placed like this one.", "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "chats" }, "noneLabel": "The last one chosen", "emptyHint": "There are no chats yet." }
         ]
       }
     ],
@@ -51,12 +52,12 @@
       {
         "id": "new-chat",
         "title": "New chat",
-        "description": "Brings a Chat panel forward on a new chat, where a person writes the first prompt and chooses the runtime, worker, model and workspace."
+        "description": "Opens a new chat in a target of the deck shown, where a person writes the first prompt and chooses the runtime, worker, model and workspace."
       },
       {
         "id": "start-chat",
         "title": "Start a chat",
-        "description": "Starts a chat with an agent on the given runtime and worker, sends it the prompt, and brings it forward in Chat.",
+        "description": "Starts a chat with an agent on the given runtime and worker, sends it the prompt, and opens it in a target of the deck shown, where there is one.",
         "input": [
           { "type": "select", "key": "runtime", "label": "Runtime", "required": true, "choices": { "entity": "runtime" } },
           { "type": "select", "key": "worker", "label": "Worker", "required": true, "choices": { "entity": "worker" } },
@@ -67,7 +68,7 @@
       {
         "id": "open-chat",
         "title": "Open chat",
-        "description": "Brings a chat forward in a Chat panel, in the deck shown.",
+        "description": "Opens a chat in a target of the deck shown, or brings its tab forward where it is already open there.",
         "input": [
           { "type": "select", "key": "chat", "label": "Chat", "required": true, "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "chats" }, "emptyHint": "There are no chats yet." }
         ]
@@ -94,8 +95,8 @@
       {
         "id": "chats-and-chat",
         "title": "Chats + Conversation",
-        "description": "Your chats beside the one you are in: pick one in Chats and it opens in Chat.",
-        "layout": { "split": "across", "children": [{ "stack": ["chats"] }, { "stack": ["chat"], "active": true }], "shares": [1, 2.4] }
+        "description": "Your chats beside the ones you have open: pick one in Chats and it opens as a tab of the Chat target, or comes forward where it is already open.",
+        "layout": { "split": "across", "children": [{ "stack": ["chats"] }, { "target": "Chat", "mode": "multi" }], "shares": [1, 2.4] }
       }
     ],
     "optionSources": [{ "id": "chats", "title": "Chats" }],
@@ -106,7 +107,7 @@
       {
         "id": "create-chat",
         "title": "Create chat",
-        "description": "Starts a chat: a public session on a runtime and worker, optionally in a workspace, recorded in Chat. Input: runtimeId and workerId (strings, required); title (string); model ({ modelId, settings }); agentDefinitionId and personaId (strings); workspace, either { workspaceId } for an existing workspace on that worker or { workspaceProvisionerId, name?, base? } to mount one, which Chat unmounts when the chat is released; prompt (a string or prompt content parts) to send at once; wait (boolean, default true): false answers as soon as the chat is recorded, with sessionId null, and starts its agent in the background, the chat's record saying it is starting and, if it does not start, why. Answers { chatId, sessionId, turn: { turnId, queued } or null }."
+        "description": "Starts a chat: a public session on a runtime and worker, optionally in a workspace, recorded in Chat. Input: runtimeId and workerId (strings, required); title (string); chatId (string of 1 to 64 letters, digits, hyphens and underscores: the id the chat takes, refused when a chat has it; one is made when absent); model ({ modelId, settings }); agentDefinitionId and personaId (strings); workspace, either { workspaceId } for an existing workspace on that worker or { workspaceProvisionerId, name?, base? } to mount one, which Chat unmounts when the chat is released; prompt (a string or prompt content parts) to send at once; wait (boolean, default true): false answers as soon as the chat is recorded, with sessionId null, and starts its agent in the background, the chat's record saying it is starting and, if it does not start, why. Answers { chatId, sessionId, turn: { turnId, queued } or null }."
       },
       {
         "id": "prompt-chat",

@@ -179,3 +179,18 @@ test('a turn that ends while no view shows its chat raises a notification; one t
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(installation.notified.length, 1, 'a chat on screen is not notified');
 });
+
+test('create-chat takes the id a view opened the chat\'s tab on, and refuses one that is no id or that a chat has', async () => {
+  const { installation, call } = setup();
+  const created = value(await call<CreateChatOutput>('create-chat', { chatId: '0123456789abcdef0123456789abcdef', runtimeId: 'claude', workerId: 'w1', prompt: 'Fix the flaky test' }));
+  assert.equal(created.chatId, '0123456789abcdef0123456789abcdef');
+  assert.equal((installation.store.peek('chats/0123456789abcdef0123456789abcdef') as ChatRecord).title, 'Fix the flaky test');
+  const again = failureOf(await call('create-chat', { chatId: '0123456789abcdef0123456789abcdef', runtimeId: 'claude', workerId: 'w1', prompt: 'Another' }));
+  assert.deepEqual([again.field, again.retriable, again.message], ['chatId', false, 'A chat with this id already exists.']);
+  assert.equal((installation.store.peek('chats/0123456789abcdef0123456789abcdef') as ChatRecord).title, 'Fix the flaky test', 'the chat that has the id is left as it was');
+  for (const chatId of ['a/b', 'x'.repeat(65), 7]) {
+    const refused = failureOf(await call('create-chat', { chatId, runtimeId: 'claude', workerId: 'w1' }));
+    assert.equal(refused.field, 'chatId', `chatId ${String(chatId)}`);
+  }
+  assert.equal(installation.createOptions.length, 1, 'no session starts for a chat that is refused');
+});
