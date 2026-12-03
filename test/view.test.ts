@@ -665,6 +665,21 @@ test('a File tab says where a file cannot be shown: outside the workspace, in a 
   await page.close();
 });
 
+test('a File tab whose workspace refuses every path says why in the platform\'s words, not that the file is outside it, and reads it once the workspace answers again', {}, async () => {
+  const page = await open('deck', undefined, FILES);
+  await chatInWorkspace(page);
+  await page.evaluate("window.installation.filesUnreachable = 'Workspace p1:fix-login is not mounted on this Worker'");
+  await nameFile(page, '/repo/test/login.test.ts');
+  await pressNamed(page, '/repo/test/login.test.ts');
+  await fileTab(page).getByText('Workspace p1:fix-login is not mounted on this Worker').waitFor();
+  assert.equal(await fileTab(page).getByText('This file is outside the chat\'s workspace, so it is not shown here.').count(), 0, 'a workspace that answers nothing is not said to hold the file outside it');
+  await shot(page, 'deck-file-unreachable');
+  await page.evaluate('window.installation.filesUnreachable = null');
+  await fileTab(page).getByRole('button', { name: 'Reload' }).click();
+  await eventually(async () => (await editorOf(page).count()) === 1 && (await editorOf(page).evaluate((editor) => (editor as HTMLElement & { value: string }).value)) === LOGIN_TEST, 'the file read once the workspace answers');
+  await page.close();
+});
+
 test('in a chat with no workspace, a file the agent named opens on a File tab that says the chat has none', {}, async () => {
   const page = await open('deck', undefined, FILES);
   await startChat(page, 'Look around');

@@ -1,4 +1,4 @@
-import type { PanelContext, PanelValues, WorkspaceFile } from '../../../application';
+import type { PanelContext, PanelValues, WorkspaceFile, WorkspaceFiles } from '../../../application';
 import { type FileShown, fileOfFields, fileTitle } from '../link.ts';
 import { text } from '../text.ts';
 import { ds, h, icon, info } from './dom.ts';
@@ -11,6 +11,13 @@ type Shown =
   | { kind: 'read'; file: WorkspaceFile }
   | { kind: 'none'; reason: 'nothing' | 'no_workspace' | 'outside' | 'not_text' | 'session_gone' }
   | { kind: 'failed'; message: string };
+
+// A path the agent named that did not resolve to one in the workspace when it was opened, refused, is outside the
+// workspace only where the workspace answers for its own directory; where it does not, the refusal is the workspace's,
+// such as one its worker does not hold mounted, and is said in the platform's words.
+async function answers(files: WorkspaceFiles): Promise<boolean> {
+  return (await files.list({ path: '' })).ok;
+}
 
 // A file of a chat's workspace, read-only, at the line the agent named: what Chat opens when a file in a transcript
 // is pressed.
@@ -71,10 +78,10 @@ export class FileView {
     const session = await this.context.sessions.get(file.sessionId);
     if (!session.ok) return { kind: 'none', reason: 'session_gone' };
     if (session.value.workspace === null) return { kind: 'none', reason: 'no_workspace' };
-    const read = await session.value.workspace.files.read({ path: file.path });
+    const files = session.value.workspace.files;
+    const read = await files.read({ path: file.path });
     if (read.ok) return read.value.text === null ? { kind: 'none', reason: 'not_text' } : { kind: 'read', file: read.value };
-    // A path that did not resolve to one in the workspace when it was opened is one the workspace refuses.
-    if (!read.unavailable && !read.retriable && file.path.startsWith('/')) return { kind: 'none', reason: 'outside' };
+    if (!read.unavailable && !read.retriable && file.path.startsWith('/') && await answers(files)) return { kind: 'none', reason: 'outside' };
     return { kind: 'failed', message: read.message };
   }
 

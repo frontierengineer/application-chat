@@ -56,8 +56,11 @@ function fakeFiles(installation: FakeInstallation) {
     return segments.join('/');
   };
   const outside = (path: string): Failure => notFound(`the path ${path} is outside the Workspace's directory`);
+  const unreachable = (): Failure | null => (installation.filesUnreachable === null ? null : notFound(installation.filesUnreachable));
   return {
     async list(input: { path: string }) {
+      const refused = unreachable();
+      if (refused !== null) return refused;
       const directory = scoped(input.path);
       if (directory === null) return outside(input.path);
       const under = Object.keys(installation.slotFiles).filter((file) => directory === '' || file.startsWith(`${directory}/`)).map((file) => (directory === '' ? file : file.slice(directory.length + 1)));
@@ -67,6 +70,8 @@ function fakeFiles(installation: FakeInstallation) {
     },
     async read(input: { path: string }) {
       installation.reads.push(input.path);
+      const refused = unreachable();
+      if (refused !== null) return refused;
       const path = scoped(input.path);
       if (path === null) return outside(input.path);
       const file = installation.slotFiles[path];
@@ -321,6 +326,8 @@ export class FakeInstallation {
   slotDirectory = '/repo';
   slotFiles: Record<string, FakeFile> = {};
   readonly reads: string[] = [];
+  // Why the worker refuses every path of a workspace, as one that does not hold it mounted does; null where it reads.
+  filesUnreachable: string | null = null;
 
   now(): number {
     this.clock += 1000;
