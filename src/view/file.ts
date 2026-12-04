@@ -14,7 +14,7 @@ type Shown =
 
 // A path the agent named that did not resolve to one in the workspace when it was opened, refused, is outside the
 // workspace only where the workspace answers for its own directory; where it does not, the refusal is the workspace's,
-// such as one its worker does not hold mounted, and is said in the platform's words.
+// such as a slot its worker no longer holds, and is said in the platform's words.
 async function answers(files: WorkspaceFiles): Promise<boolean> {
   return (await files.list({ path: '' })).ok;
 }

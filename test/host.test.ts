@@ -13,7 +13,7 @@ function setup() {
   installation.host = registration;
   installation.workers.push({ id: 'w1', title: 'Laptop', connected: true }, { id: 'w2', title: 'Build server', connected: true });
   installation.addRuntime('claude', 'Claude Code', ['w1', 'w2']);
-  installation.provisioners.push({ id: 'git-1', title: 'project on Laptop', workerId: 'w1', total: 4 });
+  installation.workspaces.push({ id: 'project', name: 'project', workerId: 'w1', slotCount: 1, holders: [] });
   const context = installation.context(translations) as unknown as MethodCallContext;
   const call = async <T>(method: string, input: Record<string, unknown>): Promise<T | Failure> =>
     (await (registration.methods[method as keyof typeof registration.methods] as { call: (context: MethodCallContext, input: Record<string, unknown>) => Promise<unknown> }).call(context, input)) as T | Failure;
@@ -45,34 +45,91 @@ test('create-chat starts a public session, records the chat and sends the first 
   assert.deepEqual(installation.sessionMap.get('session-1')?.prompts, ['Fix the flaky test in ci.yml\nand explain why']);
 });
 
-test('create-chat mounts a new workspace for the chat, and release unmounts it and keeps the conversation to resume', async () => {
+test('create-chat takes a slot of the chosen workspace under the chat\'s work name, and release frees it and keeps the conversation to resume on the same work', async () => {
   const { installation, call } = setup();
-  const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', workspace: { workspaceProvisionerId: 'git-1', name: 'fix-login', base: 'main' } }));
-  assert.deepEqual(installation.mounted, [{ workspaceProvisionerId: 'git-1', name: 'fix-login', base: 'main' }]);
-  assert.equal(installation.createOptions[0]?.workspaceId, 'workspace-1');
+  const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', workspace: { workspaceId: 'project' } }));
+  assert.deepEqual(installation.createOptions[0], { runtimeId: 'claude', workerId: 'w1', workspaceId: 'project', workName: `chat-${created.chatId}` });
   assert.equal(created.turn, null);
+  assert.deepEqual(installation.workspaces[0]?.holders, [created.sessionId]);
   let chat = installation.store.peek(`chats/${created.chatId}`) as ChatRecord;
-  assert.deepEqual(chat.workspace, { workspaceId: 'workspace-1', title: 'fix-login', mountedByChat: true });
+  assert.deepEqual(chat.workspace, { workspaceId: 'project', title: 'project' });
   assert.equal(chat.title, 'Chat with Claude Code');
 
   assert.deepEqual(value(await call('release-chat', { chatId: created.chatId })), { released: true });
-  assert.deepEqual(installation.released, ['session-2']);
-  assert.deepEqual(installation.unmounted, ['workspace-1']);
+  assert.deepEqual(installation.released, ['session-1']);
+  assert.deepEqual(installation.workspaces[0]?.holders, [], 'releasing the session frees its slot');
   chat = installation.store.peek(`chats/${created.chatId}`) as ChatRecord;
   assert.equal(chat.sessionId, null);
   assert.ok(chat.releasedAt);
-  assert.equal(chat.workspace?.mountedByChat, false);
-  assert.equal(chat.agentSessionId, 'agent-session-2');
+  assert.deepEqual(chat.workspace, { workspaceId: 'project', title: 'project' });
+  assert.equal(chat.agentSessionId, 'agent-session-1');
 
   const sent = value(await call<PromptChatOutput>('prompt-chat', { chatId: created.chatId, prompt: 'carry on' }));
-  assert.equal(sent.sessionId, 'session-3');
-  assert.deepEqual(installation.createOptions[1], { runtimeId: 'claude', workerId: 'w1', workspaceId: 'workspace-1', agentSessionId: 'agent-session-2' });
+  assert.equal(sent.sessionId, 'session-2');
+  assert.deepEqual(installation.createOptions[1], { runtimeId: 'claude', workerId: 'w1', workspaceId: 'project', workName: `chat-${created.chatId}`, agentSessionId: 'agent-session-1' });
   chat = installation.store.peek(`chats/${created.chatId}`) as ChatRecord;
-  assert.equal(chat.sessionId, 'session-3');
+  assert.equal(chat.sessionId, 'session-2');
   assert.equal(chat.releasedAt, null);
   assert.deepEqual(value(await call('release-chat', { chatId: created.chatId })), { released: true });
-  assert.deepEqual(installation.unmounted, ['workspace-1'], 'a workspace the session mounted is unmounted by the platform, not again by Chat');
   assert.deepEqual(value(await call('release-chat', { chatId: created.chatId })), { released: false });
+});
+
+test('a chat whose workspace has no free slot is refused naming the chats and sessions holding it, and kept as nothing', async () => {
+  const { installation, call } = setup();
+  installation.workspaces[0]!.slotCount = 2;
+  installation.workspaces[0]!.holders.push('session-elsewhere');
+  value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', workspace: { workspaceId: 'project' }, title: 'Login fix' }));
+  const answer = failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w1', workspace: { workspaceId: 'project' } }));
+  assert.equal(answer.message, 'Every slot of this workspace is held, by session-elsewhere, the chat “Login fix” (session-1). Release one of them, then try again.');
+  assert.equal(answer.retriable, true);
+  assert.deepEqual(answer.detail, { kind: 'full', workspaceId: 'project', workerId: 'w1', slotCount: 2, sessionIds: ['session-elsewhere', 'session-1'] });
+  assert.equal(value(await call<{ chats: ChatRecord[] }>('list-chats', {})).chats.length, 1);
+});
+
+test('a chat whose work a session not released still has is refused naming that session', async () => {
+  const { installation, call } = setup();
+  installation.workspaces[0]!.slotCount = 2;
+  const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', workspace: { workspaceId: 'project' } }));
+  const record = installation.store.peek(`chats/${created.chatId}`) as ChatRecord;
+  installation.store.seed(`chats/${created.chatId}`, { ...record, sessionId: null, releasedAt: 1 });
+  const answer = failureOf(await call('prompt-chat', { chatId: created.chatId, prompt: 'again' }));
+  assert.equal(answer.message, "This chat's work in the workspace is already in use by session-1. Release that session, then try again.");
+  assert.equal(answer.field, 'workName');
+  assert.deepEqual(answer.detail, { kind: 'workNameInUse', sessionId: 'session-1' });
+  assert.deepEqual(installation.workspaces[0]?.holders, ['session-1']);
+});
+
+test('a session kept holding its slot after its agent did not open is named for the person to release', async () => {
+  const { installation, call } = setup();
+  installation.createFailure = { ok: false, retriable: false, message: 'The agent could not be opened: no such binary.', detail: { kind: 'stranded', sessionId: 'session-7' } };
+  const answer = failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w1', workspace: { workspaceId: 'project' } }));
+  assert.equal(answer.message, 'The agent did not start, and its slot could not be freed, so the session session-7 was kept holding the slot. Release that session to free it. The agent could not be opened: no such binary.');
+  assert.equal(answer.retriable, false);
+  assert.deepEqual(answer.detail, { kind: 'stranded', sessionId: 'session-7' });
+});
+
+test('a release whose work was not kept says the chat\'s session still holds its slot, and the chat stays on it', async () => {
+  const { installation, call } = setup();
+  const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', workspace: { workspaceId: 'project' } }));
+  installation.releaseFailure = { ok: false, retriable: true, message: 'The worktree could not be committed.', detail: { kind: 'workNotKept' } };
+  const answer = failureOf(await call('release-chat', { chatId: created.chatId }));
+  assert.equal(answer.message, "The agent stopped, but this chat's work in its slot was not kept, so its session still holds the slot and is not released: The worktree could not be committed. Try releasing again.");
+  assert.equal(answer.retriable, true);
+  assert.equal((installation.store.peek(`chats/${created.chatId}`) as ChatRecord).sessionId, created.sessionId);
+  assert.deepEqual(installation.workspaces[0]?.holders, [created.sessionId]);
+  installation.releaseFailure = null;
+  assert.deepEqual(value(await call('release-chat', { chatId: created.chatId })), { released: true });
+  assert.deepEqual(installation.workspaces[0]?.holders, []);
+});
+
+test('a chat record kept before workspaces had slots reads as its workspace, and is resumed in it', async () => {
+  const { installation, call } = setup();
+  installation.store.seed('chats/old', { id: 'old', title: 'Old', runtimeId: 'claude', workerId: 'w1', workspace: { workspaceId: 'project', title: 'project', mountedByChat: true }, model: null, agentDefinitionId: null, personaId: null, sessionId: null, agentSessionId: 'agent-old', createdAt: 1, lastPromptAt: null, releasedAt: 2 });
+  const sent = value(await call<PromptChatOutput>('prompt-chat', { chatId: 'old', prompt: 'again' }));
+  assert.equal(sent.sessionId, 'session-1');
+  assert.deepEqual(installation.createOptions[0], { runtimeId: 'claude', workerId: 'w1', workspaceId: 'project', workName: 'chat-old', agentSessionId: 'agent-old' });
+  assert.deepEqual(value(await call('release-chat', { chatId: 'old' })), { released: true });
+  assert.deepEqual((installation.store.peek('chats/old') as ChatRecord).workspace, { workspaceId: 'project', title: 'project' });
 });
 
 test('a chat whose session ended elsewhere is resumed by its next prompt, with the persona not sent again', async () => {
@@ -101,20 +158,21 @@ test('create-chat refuses bad input by field and runs nothing', async () => {
   assert.equal(failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w1', model: { settings: {} } })).field, 'model');
   assert.equal(failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w1', workspace: 'here' })).field, 'workspace');
   assert.equal(failureOf(await call('create-chat', { runtimeId: 'nope', workerId: 'w1' })).message, 'There is no runtime with the id nope. Install it first.');
-  assert.equal(failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w2', workspace: { workspaceProvisionerId: 'git-1' } })).message, "project on Laptop serves another worker. Choose a provisioner on the chat's worker.");
+  assert.equal(failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w1', workspace: { workspaceProvisionerId: 'git-1', name: 'x' } })).field, 'workspace', 'a workspace is chosen, never made by a chat');
+  assert.equal(failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w2', workspace: { workspaceId: 'project' } })).message, "That workspace is on another worker. Choose a workspace on the chat's worker.");
+  assert.equal(failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w1', workspace: { workspaceId: 'nope' } })).message, 'That workspace does not exist.');
   assert.equal(installation.createOptions.length, 0);
-  assert.equal(installation.mounted.length, 0);
   const missing = failureOf(await call('prompt-chat', { chatId: 'nope', prompt: 'x' }));
   assert.equal(missing.field, 'chatId');
   assert.equal(failureOf(await call('prompt-chat', { chatId: 'nope' })).field, 'prompt');
 });
 
-test('a session that cannot start answers as the platform did and leaves no workspace mounted', async () => {
+test('a session that cannot start answers as the platform did and holds no slot', async () => {
   const { installation, call } = setup();
   installation.runtimes[0]!.reports.w1 = { ready: false, reason: 'Not signed in.', models: [] };
-  const answer = await call('create-chat', { runtimeId: 'claude', workerId: 'w1', workspace: { workspaceProvisionerId: 'git-1', name: 'x' } });
+  const answer = await call('create-chat', { runtimeId: 'claude', workerId: 'w1', workspace: { workspaceId: 'project' } });
   assert.deepEqual(answer, { ok: false, unavailable: true, message: 'Claude Code is not ready on this worker.' });
-  assert.deepEqual(installation.unmounted, ['workspace-1']);
+  assert.deepEqual(installation.workspaces[0]?.holders, []);
   assert.deepEqual(value(await call<{ chats: ChatRecord[] }>('list-chats', {})).chats, []);
 });
 

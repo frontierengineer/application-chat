@@ -21,7 +21,7 @@ installation.workers.push({ id: 'w1', title: 'Laptop', connected: true }, { id: 
 installation.addRuntime('github.com/frontierengineer/application-claude-code', 'Claude Code', ['w1', 'w2'], models);
 installation.addRuntime('github.com/frontierengineer/application-opencode', 'OpenCode', ['w1']);
 installation.runtimes[1]!.reports.w2 = { ready: false, reason: 'OpenCode is not installed on this worker yet. It is installed automatically.', models: [] };
-installation.provisioners.push({ id: 'git-1', title: 'frontier on Laptop', workerId: 'w1', total: 4 });
+installation.workspaces.push({ id: 'frontier', name: 'frontier', workerId: 'w1', slotCount: 8, holders: ['session-held'], gone: { 'session-held': 'Its worktree is gone from Laptop.' } }, { id: 'busy', name: 'busy', workerId: 'w1', slotCount: 1, holders: ['session-elsewhere'] });
 
 function live(): { session: FakeSession; turnId: string } | undefined {
   while (pending.length > 0 && pending[0]!.session.turn?.turnId !== pending[0]!.turnId) pending.shift();

@@ -5,7 +5,6 @@ export const applicationId = 'github.com/frontierengineer/application-chat';
 export interface ChatWorkspace {
   workspaceId: string;
   title: string;
-  mountedByChat: boolean;
 }
 
 export interface ChatRecord {
@@ -30,9 +29,15 @@ export interface ChatRecord {
 
 export type ChatPrompt = string | readonly PromptContentPart[];
 
-export type WorkspaceChoice =
-  | { workspaceId: string }
-  | { workspaceProvisionerId: string; name?: string; base?: string };
+export interface WorkspaceChoice {
+  workspaceId: string;
+}
+
+// What a chat's work in its slot of a workspace goes by, so every session the chat starts, resumed or not,
+// continues the same work there (a git workspace names its branch from it).
+export function workNameOf(chatId: string): string {
+  return `chat-${chatId}`;
+}
 
 export interface CreateChatInput {
   // The id the chat takes, chosen by a view that opened its tab first; one is made when absent.

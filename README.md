@@ -57,10 +57,17 @@ named Chat, which starts empty.
 - **Starting a chat** takes one prompt. Chat picks a runtime that is ready on a
   connected worker, remembering the last choice on each surface. Options choose
   the runtime and worker, the model and its settings (such as effort), an agent
-  definition, a persona, a title, and a workspace: none, an existing one on that
-  worker, or a new one from a workspace provisioner there, by name and base.
-  When the runtime is not ready on the worker, the form says why, in the
-  runtime's own words.
+  definition, a persona, a title, and a workspace: none, or one of the
+  workspaces on that worker, each shown with its free slots. A full workspace
+  is shown but cannot be chosen; set workspaces up in the Workspaces view. The
+  chat's session takes a free slot of it, and every session the chat starts
+  works under the same work name, `chat-<chat id>`, so a git workspace keeps
+  the chat on one branch. When the runtime is not ready on the worker the form
+  says why, in the runtime's words, and it names each held slot of the chosen
+  workspace that its session cannot work in, with why. A chat that cannot
+  start names the chats and sessions holding every slot of a full workspace,
+  the session that already has the chat's work there, or a session kept
+  holding its slot after its agent did not open, for the person to release.
 - **A turn streams** as it runs, drawn by the Design System's
   `frontier-transcript`, the same as in every Application: the prompt as a
   bubble at the end of the line, the agent's words as Markdown with its code
@@ -81,7 +88,10 @@ named Chat, which starts empty.
   takes them. Text files go inline when it takes no embedded files. Anything
   the agent does not take is named, and nothing is sent.
 - **Release** stops the agent and frees the workspace slot, keeping the
-  conversation. The next prompt, or Resume, continues it on a fresh session.
+  conversation and the work there. The next prompt, or Resume, continues it on
+  a fresh session in a free slot of the same workspace.
+  A release whose work the workspace did not keep says so: the chat's session
+  still holds its slot, and releasing again is how to free it.
 - **Other sessions**, such as an agent's sub-agents, are listed too, to watch
   and prompt.
 

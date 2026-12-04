@@ -8,7 +8,6 @@ import type {
   SurfaceContext,
   Worker,
   Workspace,
-  WorkspaceProvisioner,
 } from '../../../application';
 import { type CreateChatInput, type CreateChatOutput, applicationId } from '../shared.ts';
 import { ds, fill, h, icon, info, say } from './dom.ts';
@@ -36,7 +35,6 @@ interface Data {
   runtimes: Runtime[];
   workers: Worker[];
   workspaces: Workspace[];
-  provisioners: WorkspaceProvisioner[];
   definitions: AgentDefinitionSummary[];
   personas: PersonaSummary[];
 }
@@ -87,12 +85,12 @@ export class NewChatForm {
   readonly element: HTMLElement;
   private readonly body: HTMLElement;
   private readonly host: NewChatHost;
-  private data: Data = { runtimes: [], workers: [], workspaces: [], provisioners: [], definitions: [], personas: [] };
+  private data: Data = { runtimes: [], workers: [], workspaces: [], definitions: [], personas: [] };
   private runtimeId = '';
   private workerId = '';
   private modelId = '';
   private settings: FieldValues = {};
-  private workspaceMode: 'none' | 'existing' | 'new' = 'none';
+  private workspaceMode: 'none' | 'existing' = 'none';
   private busy = false;
   private readonly prompt = h('textarea', { name: 'prompt', rows: '5' });
   private readonly title = h('input', { type: 'text', name: 'title' });
@@ -105,9 +103,7 @@ export class NewChatForm {
   private readonly start = h('button', { type: 'submit', 'data-variant': 'primary' });
   private readonly form: HTMLFormElement;
   private readonly existingWorkspace = h('select', { name: 'workspace' });
-  private readonly provisioner = h('select', { name: 'provisioner' });
-  private readonly workspaceName = h('input', { type: 'text', name: 'workspaceName' });
-  private readonly workspaceBase = h('input', { type: 'text', name: 'workspaceBase' });
+  private readonly goneNote = h('div', { class: 'message', 'data-tone': 'warning', role: 'status' });
   private readonly definition = h('select', { name: 'agentDefinition' });
   private readonly persona = h('select', { name: 'persona' });
   private readonly definitionField: HTMLElement;
@@ -119,13 +115,12 @@ export class NewChatForm {
     const t = host.t;
     this.prompt.placeholder = t('new.prompt_placeholder');
     this.title.placeholder = t('new.title_placeholder');
-    this.workspaceName.placeholder = t('new.workspace_name_placeholder');
-    this.workspaceBase.placeholder = t('new.workspace_base_placeholder');
     this.start.textContent = t('new.start');
     say(this.start, t('new.start'), t('info.start'));
     this.definitionField = searchable(this.definition, t('new.find'), t('new.no_match'));
     this.personaField = searchable(this.persona, t('new.find'), t('new.no_match'));
     this.existingField = searchable(this.existingWorkspace, t('new.find'), t('new.no_match'));
+    this.existingWorkspace.addEventListener('change', () => this.drawGone());
     this.options.append(h('summary', info(t('new.options'), t('info.options')), h('strong', {}, t('new.options')), this.summaryText), this.optionsBody, this.workspaceBody);
     this.form = h('form', { 'aria-labelledby': 'new-chat-heading' },
       h('h2', { id: 'new-chat-heading' }, t('new.heading')),
@@ -166,11 +161,10 @@ export class NewChatForm {
 
   async load(): Promise<void> {
     const context = this.host.context;
-    const [runtimes, workers, workspaces, provisioners, definitions, personas] = await Promise.all([
+    const [runtimes, workers, workspaces, definitions, personas] = await Promise.all([
       context.runtimes.list(),
       context.workers.list(),
       context.workspaces.list(),
-      context.workspaces.workspaceProvisioners.list(),
       context.agentDefinitions.list(),
       context.personas.list(),
     ]);
@@ -178,7 +172,6 @@ export class NewChatForm {
       runtimes: runtimes.ok ? runtimes.value : [],
       workers: workers.ok ? workers.value : [],
       workspaces: workspaces.ok ? workspaces.value : [],
-      provisioners: provisioners.ok ? provisioners.value : [],
       definitions: definitions.ok ? definitions.value : [],
       personas: personas.ok ? personas.value : [],
     };
@@ -319,25 +312,35 @@ export class NewChatForm {
       runtime: runtime?.title ?? '',
       worker: worker?.title() ?? '',
       model: version?.label ?? t('new.default_model'),
-      workspace: this.workspaceMode === 'none' ? t('new.no_workspace') : this.workspaceMode === 'existing' ? t('new.existing_workspace') : t('new.new_workspace'),
+      workspace: this.workspaceMode === 'none' ? t('new.no_workspace') : this.data.workspaces.find((workspace) => workspace.id === this.existingWorkspace.value)?.name ?? t('new.existing_workspace'),
     });
     this.start.disabled = this.busy || !ready || !worker?.isConnected();
     this.start.setAttribute('aria-busy', String(this.busy));
   }
 
+  // A workspace on the chosen worker, with its free slots: none of a full one, which is shown but cannot be chosen,
+  // and no limit for one whose sessions each take a slot of their own.
+  private slotsText(workspace: Workspace): { text: string; takes: boolean } {
+    const t = this.host.t;
+    const problem = workspace.problem();
+    if (problem !== null) return { text: problem, takes: false };
+    const total = workspace.slotCount();
+    if (total === null) return { text: t('new.slots_unbounded'), takes: true };
+    const free = workspace.slots().filter((slot) => slot.sessionId === null).length;
+    return free === 0 ? { text: t('new.slots_full', { total }), takes: false } : { text: t('new.slots_free', { free, total }), takes: true };
+  }
+
   private drawWorkspace(): void {
     const t = this.host.t;
     const workspaces = this.data.workspaces.filter((workspace) => workspace.workerId === this.workerId);
-    const provisioners = this.data.provisioners.filter((provisioner) => provisioner.workerId === this.workerId);
-    const provisionerTitle = (id: string) => this.data.provisioners.find((provisioner) => provisioner.id === id)?.title ?? '';
-    this.existingWorkspace.replaceChildren(...workspaces.map((workspace) => h('option', { value: workspace.id },
-      `${workspace.name} · ${provisionerTitle(workspace.workspaceProvisionerId)}${workspace.isMounted() ? ` · ${t('new.mounted')}` : ''}`)));
-    this.provisioner.replaceChildren(...provisioners.map((provisioner) => {
-      const slots = provisioner.slots();
-      const free = slots.available === null ? t('new.slots_unbounded') : t('new.slots_free', { free: slots.available, total: slots.total });
-      return h('option', { value: provisioner.id, disabled: slots.available === 0 }, `${provisioner.title} · ${free}`);
+    const chosen = this.existingWorkspace.value;
+    this.existingWorkspace.replaceChildren(...workspaces.map((workspace) => {
+      const slots = this.slotsText(workspace);
+      return h('option', { value: workspace.id, disabled: !slots.takes, selected: workspace.id === chosen }, `${workspace.name} · ${slots.text}`);
     }));
-    const radio = (mode: 'none' | 'existing' | 'new', label: string, disabled: boolean) => {
+    const takes = workspaces.filter((workspace) => this.slotsText(workspace).takes);
+    if (this.existingWorkspace.selectedOptions[0]?.disabled && takes[0]) this.existingWorkspace.value = takes[0].id;
+    const radio = (mode: 'none' | 'existing', label: string, disabled: boolean) => {
       const input = h('input', { type: 'radio', name: 'workspaceMode', value: mode, checked: this.workspaceMode === mode, disabled });
       input.addEventListener('change', () => {
         this.workspaceMode = mode;
@@ -346,24 +349,28 @@ export class NewChatForm {
       return h('label', {}, input, ` ${label}`);
     };
     if (this.workspaceMode === 'existing' && workspaces.length === 0) this.workspaceMode = 'none';
-    if (this.workspaceMode === 'new' && provisioners.length === 0) this.workspaceMode = 'none';
-    // A worker with no workspace provisioner says so behind a question mark beside the legend, not in a line of its own.
-    const question = provisioners.length === 0 && workspaces.length === 0 ? about('workspace-mode', t('new.no_provisioners'), t('new.about_workspace')) : null;
+    // A worker with no workspace says so behind a question mark beside the legend, not in a line of its own.
+    const question = workspaces.length === 0 ? about('workspace-mode', t('new.no_workspaces'), t('new.about_workspace')) : null;
     const choices = ds('frontier-row', { wrap: true, gap: '4', role: 'radiogroup', 'aria-labelledby': 'workspace-legend', 'aria-describedby': question?.popover.id, ...info(t('new.workspace'), t('info.workspace_mode')) },
       radio('none', t('new.no_workspace'), false),
       radio('existing', t('new.existing_workspace'), workspaces.length === 0),
-      radio('new', t('new.new_workspace'), provisioners.length === 0),
     );
     fill(this.workspaceBody,
       h('legend', { id: 'workspace-legend' }, h('span', { class: 'field-label' }, t('new.workspace'), question?.button, question?.popover)),
       choices,
       this.workspaceMode === 'existing' ? field(t('new.workspace'), this.existingField, t('info.existing_workspace')) : null,
-      this.workspaceMode === 'new' ? h('div', { class: 'grid' },
-        field(t('new.provisioner'), this.provisioner, t('info.provisioner')),
-        field(t('new.workspace_name'), this.workspaceName, t('info.workspace_name')),
-        field(t('new.workspace_base'), this.workspaceBase, t('info.workspace_base')),
-      ) : null,
+      this.workspaceMode === 'existing' ? this.goneNote : null,
     );
+    this.drawGone();
+  }
+
+  // The chosen workspace's held slots its sessions cannot work in, each with why, as Frontier says it.
+  private drawGone(): void {
+    const t = this.host.t;
+    const workspace = this.data.workspaces.find((entry) => entry.id === this.existingWorkspace.value);
+    const gone = (workspace?.slots() ?? []).filter((slot) => slot.sessionId !== null && slot.goneReason !== null);
+    this.goneNote.replaceChildren(...gone.map((slot) => h('p', {}, t('new.slot_gone', { session: slot.sessionId ?? '', reason: slot.goneReason ?? '' }))));
+    this.goneNote.hidden = gone.length === 0;
   }
 
   private async submit(): Promise<void> {
@@ -381,13 +388,6 @@ export class NewChatForm {
     if (this.definition.value !== '') input.agentDefinitionId = this.definition.value;
     if (this.persona.value !== '') input.personaId = this.persona.value;
     if (this.workspaceMode === 'existing' && this.existingWorkspace.value !== '') input.workspace = { workspaceId: this.existingWorkspace.value };
-    if (this.workspaceMode === 'new' && this.provisioner.value !== '') {
-      input.workspace = {
-        workspaceProvisionerId: this.provisioner.value,
-        ...(this.workspaceName.value.trim() ? { name: this.workspaceName.value.trim() } : {}),
-        ...(this.workspaceBase.value.trim() ? { base: this.workspaceBase.value.trim() } : {}),
-      };
-    }
     this.busy = true;
     this.problem.textContent = '';
     this.draw();

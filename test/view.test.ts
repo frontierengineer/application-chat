@@ -230,7 +230,7 @@ test('a first chat starts from one prompt, streams its turn, queues, cancels, sw
   await page.close();
 });
 
-test('the new chat form says why a runtime is not ready, and starts a chat in a new workspace', {}, async () => {
+test('the new chat form says why a runtime is not ready, and starts a chat in a workspace of the worker, showing each one\'s free slots and why a held one cannot be worked in', {}, async () => {
   const page = await open('deck');
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
   await page.getByText('Options').click();
@@ -239,22 +239,27 @@ test('the new chat form says why a runtime is not ready, and starts a chat in a 
   await page.getByText('OpenCode is not ready on Build server: OpenCode is not installed on this worker yet.', { exact: false }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Start chat' }).isDisabled(), true);
   await shot(page, 'deck-not-ready');
-  assert.equal(await page.getByText('This worker has no workspace provisioner', { exact: false }).isVisible(), false, 'no line of its own says the worker has no provisioner');
-  assert.match((await page.getByRole('button', { name: 'About workspaces' }).getAttribute('title')) ?? '', /^This worker has no workspace provisioner/, 'it is behind a question mark, shown on hover');
+  assert.equal(await page.getByText('This worker has no workspace', { exact: false }).isVisible(), false, 'no line of its own says the worker has no workspace');
+  assert.match((await page.getByRole('button', { name: 'About workspaces' }).getAttribute('title')) ?? '', /^This worker has no workspace/, 'it is behind a question mark, shown on hover');
+  assert.equal(await page.getByLabel('A workspace', { exact: true }).isDisabled(), true, 'a worker with no workspace offers none');
   const tops = await page.locator('[role="radiogroup"] label').evaluateAll((labels) => labels.map((label) => Math.round(label.getBoundingClientRect().top)));
-  assert.equal(tops.length, 3);
-  assert.equal(new Set(tops).size, 1, `the three workspace choices sit on one line: ${tops.join(', ')}`);
+  assert.equal(tops.length, 2);
+  assert.equal(new Set(tops).size, 1, `the two workspace choices sit on one line: ${tops.join(', ')}`);
+  assert.equal(await page.getByLabel('Name', { exact: true }).count(), 0, 'no new workspace is named here');
   await page.getByLabel('Worker', { exact: true }).selectOption('w1');
-  await page.getByLabel('New workspace', { exact: true }).check();
-  await page.getByLabel('Name', { exact: true }).fill('fix-login');
-  await said(page, 'a new workspace to be made');
+  await page.getByLabel('A workspace', { exact: true }).check();
+  const options = await page.locator('select[name="workspace"] option').evaluateAll((list) => list.map((option) => `${option.textContent}${(option as HTMLOptionElement).disabled ? ' (disabled)' : ''}`));
+  assert.deepEqual(options, ['frontier · 7 of 8 free', 'busy · full: all 1 slots held (disabled)'], 'each workspace shows its free slots, a full one shown and not chosen');
+  assert.equal(await page.locator('select[name="workspace"]').inputValue(), 'frontier');
+  await page.getByText('A slot held by session-held cannot be worked in: Its worktree is gone from Laptop.', { exact: true }).waitFor();
+  await said(page, 'a workspace to work in');
   await page.getByLabel('Prompt', { exact: true }).fill('Start on the login fix');
   await page.getByRole('button', { name: 'Start chat' }).click();
   await page.locator('[data-part="user"]').first().waitFor();
   const calls = await page.evaluate<{ input: Record<string, unknown> }[]>('window.installation.calls');
-  assert.deepEqual(calls[0]?.input.workspace, { workspaceProvisionerId: 'git-1', name: 'fix-login' });
+  assert.deepEqual(calls[0]?.input.workspace, { workspaceId: 'frontier' });
   assert.equal(calls[0]?.input.runtimeId, 'github.com/frontierengineer/application-opencode');
-  assert.match((await page.locator('.conversation-header .meta').textContent()) ?? '', /OpenCode on Laptop · fix-login/);
+  assert.match((await page.locator('.conversation-header .meta').textContent()) ?? '', /OpenCode on Laptop · frontier/);
   await page.close();
 });
 
@@ -576,12 +581,11 @@ test('with no Target in its Deck, a Chat panel a person placed shows what is cho
   await page.close();
 });
 
-// A chat started in a new workspace on the Laptop, whose agent read and edited the login test.
+// A chat started in a slot of a workspace on the Laptop, whose agent read and edited the login test.
 async function chatInWorkspace(page: Page): Promise<void> {
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
   await page.getByText('Options').click();
-  await page.getByLabel('New workspace', { exact: true }).check();
-  await page.getByLabel('Name', { exact: true }).fill('fix-login');
+  await page.getByLabel('A workspace', { exact: true }).check();
   await page.getByLabel('Prompt', { exact: true }).fill('Fix the flaky login test');
   await page.getByRole('button', { name: 'Start chat' }).click();
   await page.locator('[data-part="user"]').first().waitFor();
@@ -668,10 +672,10 @@ test('a File tab says where a file cannot be shown: outside the workspace, in a 
 test('a File tab whose workspace refuses every path says why in the platform\'s words, not that the file is outside it, and reads it once the workspace answers again', {}, async () => {
   const page = await open('deck', undefined, FILES);
   await chatInWorkspace(page);
-  await page.evaluate("window.installation.filesUnreachable = 'Workspace p1:fix-login is not mounted on this Worker'");
+  await page.evaluate("window.installation.filesUnreachable = 'Slot frontier#1 is not held on this Worker'");
   await nameFile(page, '/repo/test/login.test.ts');
   await pressNamed(page, '/repo/test/login.test.ts');
-  await fileTab(page).getByText('Workspace p1:fix-login is not mounted on this Worker').waitFor();
+  await fileTab(page).getByText('Slot frontier#1 is not held on this Worker').waitFor();
   assert.equal(await fileTab(page).getByText('This file is outside the chat\'s workspace, so it is not shown here.').count(), 0, 'a workspace that answers nothing is not said to hold the file outside it');
   await shot(page, 'deck-file-unreachable');
   await page.evaluate('window.installation.filesUnreachable = null');

@@ -132,6 +132,9 @@ export class FakeStore {
   peek(key: string): unknown {
     return this.entries.get(key)?.value;
   }
+  seed(key: string, value: unknown): void {
+    this.write(key, value);
+  }
 }
 
 export type Agent = (session: FakeSession, turnId: string, prompt: SessionPromptOptions['prompt']) => Promise<void> | void;
@@ -142,7 +145,7 @@ export class FakeSession {
   readonly workerId: string;
   readonly visibility = 'public' as const;
   readonly createdAt: number;
-  readonly workspace: { workspaceId: string; files: unknown } | null;
+  readonly workspace: { workspaceId: string; slotId: string; directory: string; files: unknown } | null;
   readonly options: SessionCreateOptions;
   agentId: string | null;
   active = true;
@@ -169,7 +172,7 @@ export class FakeSession {
     this.runtimeId = options.runtimeId;
     this.workerId = options.workerId;
     this.createdAt = installation.now();
-    this.workspace = options.workspaceId ? { workspaceId: options.workspaceId, files: fakeFiles(installation) } : null;
+    this.workspace = options.workspaceId ? { workspaceId: options.workspaceId, slotId: `${options.workspaceId}#${id}`, directory: installation.slotDirectory, files: fakeFiles(installation) } : null;
     this.agentId = options.agentSessionId ?? `agent-${id}`;
   }
 
@@ -304,14 +307,14 @@ export class FakeInstallation {
   readonly sessionMap = new Map<string, FakeSession>();
   runtimes: FakeRuntime[] = [];
   workers: { id: string; title: string; connected: boolean }[] = [];
-  workspaces: { id: string; name: string; workspaceProvisionerId: string; workerId: string; mounted: boolean; holders: number }[] = [];
-  provisioners: { id: string; title: string; workerId: string; total: number }[] = [];
+  // Each workspace's slots: its number of them, or null for no limit, the sessions holding them in order, and why a
+  // holder's slot cannot be worked in, by its session.
+  workspaces: { id: string; name: string; workerId: string; slotCount: number | null; holders: string[]; problem?: string | null; gone?: Record<string, string> }[] = [];
   readonly calls: { method: string; input: unknown }[] = [];
   readonly createOptions: SessionCreateOptions[] = [];
   readonly released: string[] = [];
-  readonly mounted: unknown[] = [];
-  readonly unmounted: string[] = [];
   createFailure: Failure | { ok: false; unavailable: true; message: string } | null = null;
+  releaseFailure: Failure | { ok: false; unavailable: true; message: string } | null = null;
   clock = Date.parse('2026-11-17T12:00:00Z');
   agent: Agent = (session, turnId) => {
     session.emit({ type: 'text', id: `${turnId}-text`, delta: 'Done.', partial: false, text: 'Done.', timestamp: this.now() });
@@ -326,7 +329,7 @@ export class FakeInstallation {
   slotDirectory = '/repo';
   slotFiles: Record<string, FakeFile> = {};
   readonly reads: string[] = [];
-  // Why the worker refuses every path of a workspace, as one that does not hold it mounted does; null where it reads.
+  // Why the worker refuses every path of a workspace, as one whose slot it no longer holds does; null where it reads.
   filesUnreachable: string | null = null;
 
   now(): number {
@@ -355,7 +358,11 @@ export class FakeInstallation {
   }
 
   private workspaceObject(workspace: FakeInstallation['workspaces'][number]) {
-    return { id: workspace.id, name: workspace.name, workspaceProvisionerId: workspace.workspaceProvisionerId, workerId: workspace.workerId, isMounted: () => workspace.mounted };
+    const slots = () => {
+      const count = workspace.slotCount ?? workspace.holders.length;
+      return Array.from({ length: count }, (_, index) => ({ id: `${workspace.id}#${index + 1}`, directory: this.slotDirectory, display: [], sessionId: workspace.holders[index] ?? null, goneReason: workspace.gone?.[workspace.holders[index] ?? ''] ?? null }));
+    };
+    return { id: workspace.id, name: workspace.name, workerId: workspace.workerId, applicationId: 'github.com/frontierengineer/application-git-worktrees', slotCount: () => workspace.slotCount, slots, problem: () => workspace.problem ?? null };
   }
 
   context(translations: Record<string, string>, extra: Record<string, unknown> = {}): Record<string, unknown> {
@@ -374,14 +381,24 @@ export class FakeInstallation {
           if (installation.createFailure) return installation.createFailure;
           const runtime = installation.runtimes.find((entry) => entry.id === options.runtimeId);
           if (!runtime?.reports[options.workerId]?.ready) return { ok: false, unavailable: true, message: `${runtime?.title ?? 'The runtime'} is not ready on this worker.` };
+          const workspace = installation.workspaces.find((entry) => entry.id === options.workspaceId);
+          if (options.workspaceId && !workspace) return notFound('No such workspace.');
+          const sameWork = workspace?.holders.find((holder) => installation.sessionMap.get(holder)?.options.workName === options.workName);
+          if (workspace && options.workName && sameWork) {
+            return { ok: false, retriable: true, field: 'workName', message: `The session ${sameWork} already has the work ${options.workName} in ${workspace.name}.`, detail: { kind: 'workNameInUse', sessionId: sameWork } };
+          }
+          if (workspace && workspace.slotCount !== null && workspace.holders.length >= workspace.slotCount) {
+            return {
+              ok: false,
+              retriable: true,
+              message: `Every slot of ${workspace.name} on ${workspace.workerId} is held, by ${workspace.holders.join(', ')}. Release one of them first.`,
+              detail: { kind: 'full', workspaceId: workspace.id, workerId: workspace.workerId, slotCount: workspace.slotCount, sessionIds: [...workspace.holders] },
+            };
+          }
           installation.counter += 1;
           const session = new FakeSession(installation, `session-${installation.counter}`, options);
           installation.sessionMap.set(session.id, session);
-          const workspace = installation.workspaces.find((entry) => entry.id === options.workspaceId);
-          if (workspace) {
-            workspace.mounted = true;
-            workspace.holders += 1;
-          }
+          workspace?.holders.push(session.id);
           installation.changed('session', session.id, 'added');
           setTimeout(() => { if (installation.agentModes.length > 0) session.report(installation.agentModes, installation.agentModes[0]!.id); }, installation.reportDelay);
           return ok(session);
@@ -394,10 +411,11 @@ export class FakeInstallation {
         async release(id: string) {
           const session = installation.sessionMap.get(id);
           if (!session) return notFound(`There is no session ${id}.`);
+          if (installation.releaseFailure) return installation.releaseFailure;
           installation.sessionMap.delete(id);
           installation.released.push(id);
           const workspace = installation.workspaces.find((entry) => entry.id === session.workspace?.workspaceId);
-          if (workspace) workspace.holders -= 1;
+          if (workspace) workspace.holders = workspace.holders.filter((holder) => holder !== id);
           installation.changed('session', id, 'removed');
           return ok(undefined);
         },
@@ -420,38 +438,10 @@ export class FakeInstallation {
         onChanged: (handler: Handler<{ id: string; kind: 'added' | 'changed' | 'removed' }>) => installation.workerChanges.add(handler),
       },
       workspaces: {
-        async mount(options: { workspaceProvisionerId: string; name?: string; base?: string }) {
-          installation.mounted.push(options);
-          const provisioner = installation.provisioners.find((entry) => entry.id === options.workspaceProvisionerId);
-          if (!provisioner) return notFound('No such provisioner.');
-          installation.counter += 1;
-          const workspace = { id: `workspace-${installation.counter}`, name: options.name ?? `scratch-${installation.counter}`, workspaceProvisionerId: provisioner.id, workerId: provisioner.workerId, mounted: true, holders: 1 };
-          installation.workspaces.push(workspace);
-          return ok({ workspaceId: workspace.id, files: {} });
-        },
-        async unmount(id: string) {
-          const workspace = installation.workspaces.find((entry) => entry.id === id);
-          installation.unmounted.push(id);
-          if (workspace) {
-            workspace.holders -= 1;
-            if (workspace.holders <= 0) workspace.mounted = false;
-          }
-          return ok(undefined);
-        },
         async list() { return ok(installation.workspaces.map((workspace) => installation.workspaceObject(workspace))); },
         async get(id: string) {
           const workspace = installation.workspaces.find((entry) => entry.id === id);
           return workspace ? ok(installation.workspaceObject(workspace)) : notFound('No such workspace.');
-        },
-        workspaceProvisioners: {
-          async list() {
-            return ok(installation.provisioners.map((provisioner) => ({ ...provisioner, applicationId: 'github.com/frontierengineer/application-git-worktrees', description: null, slots: () => ({ total: provisioner.total, used: 0, available: provisioner.total }) })));
-          },
-          async get(id: string) {
-            const provisioner = installation.provisioners.find((entry) => entry.id === id);
-            return provisioner ? ok({ ...provisioner, applicationId: 'x', description: null, slots: () => ({ total: provisioner.total, used: 0, available: provisioner.total }) }) : notFound('No such provisioner.');
-          },
-          onChanged: () => ({ unsubscribe() {} }),
         },
         onChanged: () => ({ unsubscribe() {} }),
       },

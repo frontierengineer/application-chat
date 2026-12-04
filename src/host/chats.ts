@@ -19,6 +19,7 @@ import {
   newId,
   seenKey,
   titleFrom,
+  workNameOf,
 } from '../shared.ts';
 import { failure, text } from '../text.ts';
 
@@ -68,16 +69,6 @@ function readWorkspace(value: unknown): WorkspaceChoice | undefined | null {
   if (typeof value !== 'object') return null;
   const choice = value as Record<string, unknown>;
   if (typeof choice.workspaceId === 'string' && choice.workspaceId !== '') return { workspaceId: choice.workspaceId };
-  if (typeof choice.workspaceProvisionerId === 'string' && choice.workspaceProvisionerId !== '') {
-    const name = optionalString(choice, 'name');
-    const base = optionalString(choice, 'base');
-    if (name === null || base === null) return null;
-    return {
-      workspaceProvisionerId: choice.workspaceProvisionerId,
-      ...(name === undefined ? {} : { name }),
-      ...(base === undefined ? {} : { base }),
-    };
-  }
   return null;
 }
 
@@ -116,15 +107,58 @@ async function sessionOf(context: MethodCallContext, chat: ChatRecord): Promise<
   return null;
 }
 
-async function startSession(context: MethodCallContext, chat: ChatRecord, revision: string): Promise<Answer<{ chat: ChatRecord; session: Session }>> {
+// What every session of the chat is created with: its workspace, if any, and the work name that keeps the chat on
+// the same work there each time it starts.
+function sessionOptions(chat: ChatRecord): SessionCreateOptions {
   const options: SessionCreateOptions = { runtimeId: chat.runtimeId, workerId: chat.workerId };
-  if (chat.workspace) options.workspaceId = chat.workspace.workspaceId;
+  if (chat.workspace) {
+    options.workspaceId = chat.workspace.workspaceId;
+    options.workName = workNameOf(chat.id);
+  }
   if (chat.agentDefinitionId) options.agentDefinitionId = chat.agentDefinitionId;
+  if (chat.model) options.model = chat.model;
+  return options;
+}
+
+// Who holds a session, as the person knows it: the chat it runs, or its id when no chat of theirs runs it.
+async function holderName(context: MethodCallContext, sessionId: string): Promise<string> {
+  const listed = await listChats(context);
+  const chat = 'ok' in listed ? undefined : listed.chats.find((entry) => entry.sessionId === sessionId);
+  return chat ? t(context, 'error.holder_chat', { title: chat.title, sessionId }) : sessionId;
+}
+
+// A session the chat could not be given, in the chat's words where Frontier says which case it is: a full workspace
+// names the sessions holding its slots, the chat's work in use names the session that has it, and a stranded session
+// is one the person must release.
+async function createFailed<F extends Failure | Unavailable>(context: MethodCallContext, failed: F): Promise<F> {
+  if (failed.unavailable) return failed;
+  const detail = failed.detail ?? {};
+  const said = (message: string): F => ({ ...failed, message });
+  if (detail.kind === 'full' && Array.isArray(detail.sessionIds)) {
+    const holders = await Promise.all(detail.sessionIds.filter((id): id is string => typeof id === 'string').map((id) => holderName(context, id)));
+    return said(t(context, 'error.workspace_full', { holders: holders.join(', ') }));
+  }
+  if (detail.kind === 'workNameInUse' && typeof detail.sessionId === 'string') {
+    return said(t(context, 'error.work_in_use', { holder: await holderName(context, detail.sessionId) }));
+  }
+  if (detail.kind === 'stranded' && typeof detail.sessionId === 'string') {
+    return said(t(context, 'error.stranded', { holder: await holderName(context, detail.sessionId), reason: failed.message }));
+  }
+  return failed;
+}
+
+// A release Frontier refused, in the chat's words where the agent stopped but its work in the slot was not kept.
+function releaseFailed<F extends Failure | Unavailable>(context: MethodCallContext, failed: F): F {
+  if (failed.unavailable || failed.detail?.kind !== 'workNotKept') return failed;
+  return { ...failed, message: t(context, 'error.work_not_kept', { reason: failed.message }) };
+}
+
+async function startSession(context: MethodCallContext, chat: ChatRecord, revision: string): Promise<Answer<{ chat: ChatRecord; session: Session }>> {
+  const options = sessionOptions(chat);
   if (chat.agentSessionId) options.agentSessionId = chat.agentSessionId;
   else if (chat.personaId) options.personaId = chat.personaId;
-  if (chat.model) options.model = chat.model;
   const created = await context.sessions.create(options);
-  if (!created.ok) return created;
+  if (!created.ok) return createFailed(context, created);
   const next: ChatRecord = {
     ...chat,
     sessionId: created.value.id,
@@ -224,17 +258,11 @@ export async function createChat(context: MethodCallContext, input: Record<strin
   if (!runtime.ok) return runtime.unavailable ? runtime : failure(t(context, 'error.no_such_runtime', { runtimeId }), false, 'runtimeId');
 
   let chatWorkspace: ChatRecord['workspace'] = null;
-  let provisioned: { workspaceProvisionerId: string; name?: string; base?: string; title: string } | null = null;
-  if (workspace && 'workspaceId' in workspace) {
+  if (workspace) {
     const found = await context.workspaces.get(workspace.workspaceId);
     if (!found.ok) return found.unavailable ? found : failure(t(context, 'error.no_such_workspace'), false, 'workspace');
     if (found.value.workerId !== workerId) return failure(t(context, 'error.workspace_elsewhere'), false, 'workspace');
-    chatWorkspace = { workspaceId: found.value.id, title: found.value.name, mountedByChat: false };
-  } else if (workspace) {
-    const provisioner = await context.workspaces.workspaceProvisioners.get(workspace.workspaceProvisionerId);
-    if (!provisioner.ok) return provisioner.unavailable ? provisioner : failure(t(context, 'error.no_such_provisioner'), false, 'workspace');
-    if (provisioner.value.workerId !== workerId) return failure(t(context, 'error.provisioner_elsewhere', { provisioner: provisioner.value.title }), false, 'workspace');
-    provisioned = { ...workspace, title: workspace.name ?? provisioner.value.title };
+    chatWorkspace = { workspaceId: found.value.id, title: found.value.name };
   }
 
   const chat: ChatRecord = {
@@ -256,7 +284,7 @@ export async function createChat(context: MethodCallContext, input: Record<strin
   };
   const saved = await save(context, chat, null);
   if (!saved.ok) return chatId !== undefined && !saved.unavailable && saved.retriable ? bad(context, 'chatId', 'error.chat_exists') : saved;
-  const started = firstStart(context, chat, provisioned, prompt);
+  const started = firstStart(context, chat, prompt);
   if (!wantsWait(input)) {
     void started;
     return { chatId: chat.id, sessionId: null, turn: null };
@@ -270,43 +298,18 @@ export async function createChat(context: MethodCallContext, input: Record<strin
   return { chatId: chat.id, ...outcome };
 }
 
-// Mounts the chat's new workspace, starts its session and sends its first prompt, keeping each step on the record,
-// so a view that did not wait follows it there; a step that fails is kept on the record as the start's failure.
+// Starts the chat's session, taking a free slot of its workspace, and sends its first prompt, keeping each step on the
+// record, so a view that did not wait follows it there; a step that fails is kept on the record as the start's failure,
+// worded as createFailed words it.
 async function firstStart(
   context: MethodCallContext,
   chat: ChatRecord,
-  provisioned: { workspaceProvisionerId: string; name?: string; base?: string; title: string } | null,
   prompt: ChatPrompt | undefined,
 ): Promise<Answer<{ sessionId: string; turn: { turnId: string; queued: boolean } | null }>> {
-  let workspace = chat.workspace;
-  if (provisioned) {
-    const mounted = await context.workspaces.mount({
-      workspaceProvisionerId: provisioned.workspaceProvisionerId,
-      ...(provisioned.name ? { name: provisioned.name } : {}),
-      ...(provisioned.base ? { base: provisioned.base } : {}),
-    });
-    if (!mounted.ok) return startFailed(context, chat.id, mounted);
-    const details = await context.workspaces.get(mounted.value.workspaceId);
-    workspace = { workspaceId: mounted.value.workspaceId, title: details.ok ? details.value.name : provisioned.title, mountedByChat: true };
-    const kept = await update(context, chat.id, (current) => ({ ...current, workspace }));
-    if (!kept.ok) {
-      await context.workspaces.unmount(mounted.value.workspaceId);
-      return startFailed(context, chat.id, kept);
-    }
-  }
-  const options: SessionCreateOptions = { runtimeId: chat.runtimeId, workerId: chat.workerId };
-  if (workspace) options.workspaceId = workspace.workspaceId;
-  if (chat.agentDefinitionId) options.agentDefinitionId = chat.agentDefinitionId;
+  const options = sessionOptions(chat);
   if (chat.personaId) options.personaId = chat.personaId;
-  if (chat.model) options.model = chat.model;
   const created = await context.sessions.create(options);
-  if (!created.ok) {
-    if (workspace?.mountedByChat) {
-      await context.workspaces.unmount(workspace.workspaceId);
-      await update(context, chat.id, (current) => ({ ...current, workspace: current.workspace ? { ...current.workspace, mountedByChat: false } : null }));
-    }
-    return startFailed(context, chat.id, created);
-  }
+  if (!created.ok) return startFailed(context, chat.id, await createFailed(context, created));
   const session = created.value;
   const recorded = await update(context, chat.id, (current) => ({
     ...current,
@@ -317,7 +320,6 @@ async function firstStart(
   }));
   if (!recorded.ok) {
     await context.sessions.release(session.id);
-    if (workspace?.mountedByChat) await context.workspaces.unmount(workspace.workspaceId);
     return startFailed(context, chat.id, recorded);
   }
   if (prompt === undefined) return { sessionId: session.id, turn: null };
@@ -398,20 +400,14 @@ export async function releaseChat(context: MethodCallContext, input: Record<stri
     if (live && !live.ok) return live;
     if (live && live.ok) {
       const released = await context.sessions.release(chat.sessionId);
-      if (!released.ok) return released;
+      if (!released.ok) return releaseFailed(context, released);
     }
-  }
-  let workspace = chat.workspace;
-  if (workspace?.mountedByChat) {
-    const unmounted = await context.workspaces.unmount(workspace.workspaceId);
-    if (unmounted.ok) workspace = { ...workspace, mountedByChat: false };
-    else void context.logger.warn('The chat workspace stayed mounted', { workspaceId: workspace.workspaceId, reason: unmounted.message });
   }
   const updated = await update(context, chat.id, (current) => ({
     ...current,
     sessionId: null,
     agentSessionId,
-    workspace,
+    workspace: current.workspace ? { workspaceId: current.workspace.workspaceId, title: current.workspace.title } : null,
     releasedAt: current.releasedAt ?? Date.now(),
     starting: null,
   }));
