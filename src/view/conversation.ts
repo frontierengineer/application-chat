@@ -3,6 +3,8 @@ import type {
   Field,
   Result,
   Session,
+  SpeechSynthesis,
+  SpeechTranscription,
   Subscription,
   SessionMode,
   TranscriptEvent,
@@ -15,6 +17,7 @@ import { stateBadge, stateOf } from './app.ts';
 import { ds, h, icon, info, say } from './dom.ts';
 import type { ViewEnvironment } from './environment.ts';
 import { bytes, clock } from './format.ts';
+import { Realtime, type RealtimeState } from './realtime.ts';
 
 // The Design System's frontier-transcript, as this view holds it: it draws every event it is fed.
 interface TranscriptElement extends HTMLElement {
@@ -71,6 +74,8 @@ export interface ConversationHost extends ViewEnvironment {
   confirm(title: string, message: string, label: string): Promise<boolean>;
   // Opens a file the agent named, in the File panel beside the chat.
   openFile(session: Session, path: string, line: number | null): Promise<Result<unknown>>;
+  // The Surface's microphone and speaker, through the transcriber and synthesizer the person set as main.
+  speech: { transcription: SpeechTranscription; synthesis: SpeechSynthesis };
 }
 
 export type Width = 'column' | 'fill';
@@ -125,6 +130,9 @@ export class Conversation {
   private readonly sendButton = h('button', { type: 'submit', 'data-variant': 'primary' });
   private readonly stopButton = h('button', { type: 'button', 'data-variant': 'outline' });
   private readonly attachButton = h('button', { type: 'button', 'data-variant': 'ghost' });
+  private readonly realtimeButton = h('button', { type: 'button', 'data-variant': 'ghost', 'aria-pressed': 'false', class: 'realtime-toggle' });
+  private readonly realtimeStatus = h('p', { class: 'realtime-status', 'aria-live': 'polite', hidden: true });
+  private readonly realtime: Realtime;
   private readonly fileInput = h('input', { type: 'file', multiple: true, class: 'visually-hidden', tabindex: '-1' });
   private readonly problem = h('p', { class: 'problem', 'data-tone': 'danger', role: 'alert' });
   private readonly composer: HTMLFormElement;
@@ -147,6 +155,17 @@ export class Conversation {
     this.stopButton.append(icon('stop'), t('composer.stop'));
     this.attachButton.setAttribute('aria-label', t('composer.attach_label'));
     this.attachButton.append(icon('attach'));
+    this.realtimeButton.setAttribute('aria-label', t('realtime.label'));
+    this.realtimeButton.append(icon('voice'));
+    say(this.realtimeButton, t('realtime.label'), t('info.realtime'));
+    this.realtime = new Realtime({
+      transcription: host.speech.transcription,
+      synthesis: host.speech.synthesis,
+      language: host.language,
+      t: host.t,
+      send: (text) => this.sendSpoken(text),
+      changed: (state) => this.drawRealtime(state),
+    });
     this.scroller.setAttribute('aria-label', t('conversation.transcript'));
     this.transcript.setAttribute('label', t('conversation.transcript'));
     this.transcript.labels = transcriptLabels(t);
@@ -155,8 +174,9 @@ export class Conversation {
       ds('frontier-card', { class: 'composer' },
         ds('frontier-stack', { gap: '2' },
           this.chips,
+          this.realtimeStatus,
           this.textarea,
-          ds('frontier-row', { gap: '2' }, this.choices, this.status, ds('frontier-spacer'), this.attachButton, this.fileInput, this.stopButton, this.sendButton),
+          ds('frontier-row', { gap: '2' }, this.choices, this.status, ds('frontier-spacer'), this.realtimeButton, this.attachButton, this.fileInput, this.stopButton, this.sendButton),
         ),
       ),
       h('div', { class: 'below-composer' }, this.problem),
@@ -217,6 +237,10 @@ export class Conversation {
       void this.addFiles([...(event.dataTransfer?.files ?? [])]);
     });
     this.attachButton.addEventListener('click', () => this.fileInput.click());
+    this.realtimeButton.addEventListener('click', () => {
+      if (this.realtime.on) this.realtime.stop();
+      else void this.realtime.start();
+    });
     this.fileInput.addEventListener('change', () => {
       void this.addFiles([...(this.fileInput.files ?? [])]);
       this.fileInput.value = '';
@@ -267,6 +291,7 @@ export class Conversation {
 
   dispose(): void {
     this.disposed = true;
+    this.realtime.stop();
     for (const subscription of this.subscriptions) subscription.unsubscribe();
     this.subscriptions = [];
     window.clearInterval(this.ticker);
@@ -334,6 +359,7 @@ export class Conversation {
       this.transcript.apply(event);
       this.fed = true;
     }
+    this.realtime.agent(event);
     this.empty.hidden = true;
     if (event.type === 'done') this.scheduleReload();
   }
@@ -610,6 +636,46 @@ export class Conversation {
       this.problem.textContent = answer.message;
     }
     this.drawComposer();
+  }
+
+  // What the person said in real time goes as the next prompt: a turn running or waiting is cancelled first, so
+  // speaking over the agent replaces what it was doing.
+  private async sendSpoken(text: string): Promise<Result<unknown>> {
+    const session = this.handle.session();
+    if (session !== null) {
+      const waiting = this.queued;
+      if (waiting !== null) {
+        const cancelled = await session.cancel(waiting.turnId);
+        if (cancelled.ok) this.queued = null;
+      }
+      const turn = session.currentTurn();
+      if (turn !== null) await session.cancel(turn.turnId);
+    }
+    const answer = await this.handle.prompt(text);
+    if (answer.ok && answer.value.queued && answer.value.turnId !== null) this.queued = { turnId: answer.value.turnId, text };
+    if (answer.ok) this.scrollToEnd();
+    this.drawComposer();
+    return answer;
+  }
+
+  private drawRealtime(state: RealtimeState): void {
+    const t = this.host.t;
+    const on = state.phase !== 'off' && state.phase !== 'failed';
+    this.realtimeButton.setAttribute('aria-pressed', String(on));
+    this.realtimeButton.dataset.variant = on ? 'primary' : 'ghost';
+    this.realtimeButton.dataset.phase = state.phase;
+    const label = on ? t('realtime.stop') : t('realtime.label');
+    this.realtimeButton.setAttribute('aria-label', label);
+    this.realtimeButton.title = label;
+    say(this.realtimeButton, label, on ? t('info.realtime_stop') : t('info.realtime'));
+    const parts: (HTMLElement | string)[] = [];
+    if (state.phase !== 'off' && state.phase !== 'failed') {
+      parts.push(ds('frontier-badge', { 'data-tone': state.phase === 'hearing' ? 'success' : state.phase === 'speaking' ? 'info' : 'muted', 'data-state': state.phase }, t(`realtime.${state.phase}`)));
+    }
+    if (state.heard !== '') parts.push(h('q', { class: 'heard' }, state.heard));
+    if (state.problem !== null) parts.push(h('span', { class: 'realtime-problem', 'data-tone': 'danger', role: 'alert' }, state.problem));
+    this.realtimeStatus.replaceChildren(...parts);
+    this.realtimeStatus.hidden = parts.length === 0;
   }
 
   private async stop(): Promise<void> {

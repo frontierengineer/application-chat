@@ -693,3 +693,55 @@ test('in a chat with no workspace, a file the agent named opens on a File tab th
   await said(page, 'a chat with no workspace');
   await page.close();
 });
+
+test('real-time talk: the toggle beside Attach listens, sends what is said once it settles, speaks the reply without its code, and speaking over it cancels the turn and sends the new words', {}, async () => {
+  const page = await open('deck');
+  await startChat(page, 'Fix the flaky login test');
+  const toggle = page.getByRole('button', { name: 'Talk in real time' });
+  assert.deepEqual(await page.locator('.composer frontier-row button').evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label') ?? button.textContent)).then((labels) => labels.slice(-4)), ['Talk in real time', 'Attach files', 'Stop', 'Send'], 'the toggle sits beside Attach');
+  await toggle.click();
+  const stopTalking = page.getByRole('button', { name: 'Stop talking in real time' });
+  await stopTalking.waitFor();
+  assert.equal(await stopTalking.getAttribute('aria-pressed'), 'true');
+  await page.locator('.realtime-status', { hasText: 'Listening' }).waitFor();
+
+  await page.evaluate("window.speech.hear({ kind: 'speech-started', atMs: 0 }, { kind: 'partial', utteranceId: 'u1', text: 'now run the' })");
+  await page.locator('.realtime-status', { hasText: 'Hearing you' }).waitFor();
+  await page.locator('.realtime-status q', { hasText: 'now run the' }).waitFor();
+  await shot(page, 'realtime-hearing');
+  await page.evaluate("window.speech.hear({ kind: 'final', utteranceId: 'u1', text: 'Now run the whole suite.', startMs: 0, endMs: 900, words: null })");
+  await page.locator('[data-part="user"]', { hasText: 'Now run the whole suite.' }).waitFor();
+  await page.locator('.realtime-status', { hasText: 'The agent is answering' }).waitFor();
+
+  await page.evaluate("window.stream('The suite passed. Here is the run:\\n```\\nnpm test\\n```\\nAll **green**.')");
+  await eventually(async () => (await page.evaluate<number>('window.speech.utterances.length')) === 1, 'the reply to be spoken');
+  await page.evaluate("window.speech.utterance(0, { kind: 'started' })");
+  await page.locator('.realtime-status', { hasText: 'Speaking; talk to interrupt' }).waitFor();
+  await shot(page, 'realtime-speaking');
+
+  await page.evaluate("window.speech.hear({ kind: 'speech-started', atMs: 4000 })");
+  await page.evaluate("window.speech.utterance(0, { kind: 'ended', reason: 'interrupted', spokenText: 'The suite', playedMs: 500 })");
+  await page.evaluate("window.speech.hear({ kind: 'final', utteranceId: 'u2', text: 'Stop, commit it instead.', startMs: 4000, endMs: 5200, words: null })");
+  await page.locator('[data-part="user"]', { hasText: 'Stop, commit it instead.' }).waitFor();
+  assert.equal(await page.evaluate<number>("window.installation.sessionMap.get('session-1').canceled.length"), 1, 'the turn the person spoke over is cancelled');
+  assert.equal(await page.evaluate<boolean>('window.speech.utterances[0].cancelled'), true);
+  assert.equal(await page.evaluate<string>("window.speech.utterances[0].written.join('')"), 'The suite passed. Here is the run:\nAll ', 'the reply is spoken word by word without its code block, and nothing after the person spoke over it');
+
+  await stopTalking.click();
+  await toggle.waitFor();
+  assert.equal(await page.evaluate<boolean>('window.speech.listening[0].cancelled'), true, 'the microphone is let go');
+  assert.equal(await page.locator('.realtime-status').isVisible(), false);
+  await page.close();
+});
+
+test('real-time talk with no transcriber placed says why, and the toggle stays off', {}, async () => {
+  const page = await open('deck');
+  await startChat(page, 'Hello');
+  await page.evaluate("window.speech.liveAnswer = { ok: false, unavailable: true, message: 'No Speech Transcriber is placed. Place it in the Speech tab of the Workers view.' }");
+  await page.getByRole('button', { name: 'Talk in real time' }).click();
+  await page.getByText('Real-time talk cannot listen: No Speech Transcriber is placed. Place it in the Speech tab of the Workers view.').waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Talk in real time' }).getAttribute('aria-pressed'), 'false');
+  await shot(page, 'realtime-unavailable');
+  await page.evaluate('window.speech.liveAnswer = null');
+  await page.close();
+});

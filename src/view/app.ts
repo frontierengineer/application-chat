@@ -396,6 +396,7 @@ export class ChatApp {
       language: this.language,
       layout: this.layout === 'compact' ? 'compact' : 'wide',
       copy: async (value) => (await this.context.clipboard.copy(value)).ok,
+      speech: { transcription: this.context.speechTranscription, synthesis: this.context.speechSynthesis },
       back: () => this.select(null),
       newChat: () => this.selectNew(),
       pending: (key) => this.pending.get(key) ?? null,

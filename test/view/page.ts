@@ -28,6 +28,40 @@ function live(): { session: FakeSession; turnId: string } | undefined {
   return pending[0];
 }
 
+// The Surface's microphone and speaker as Chat sees them: a person speaking is `hear`, each utterance opened is
+// kept with what was written to it, and `voice` answers what speaking or listening opens with.
+type Heard = (event: unknown) => void;
+const speech = {
+  listening: [] as { handler: Heard; cancelled: boolean }[],
+  utterances: [] as { written: string[]; ended: boolean; cancelled: boolean; handler: Heard }[],
+  liveAnswer: null as unknown,
+  hear: (...events: unknown[]) => { const live = speech.listening.at(-1); if (live && !live.cancelled) for (const event of events) live.handler(event); },
+  utterance: (index: number, event: unknown) => speech.utterances[index]?.handler(event),
+};
+const speechContext = {
+  speechTranscription: {
+    live: async (_options: unknown, handler: Heard) => {
+      if (speech.liveAnswer) return speech.liveAnswer;
+      const live = { handler, cancelled: false };
+      speech.listening.push(live);
+      return { ok: true, value: { judgesTurns: false, flush: async () => ({ ok: true, value: undefined }), stop: async () => ({ ok: true, value: undefined }), cancel: () => { live.cancelled = true; } } };
+    },
+  },
+  speechSynthesis: {
+    voices: async () => ({ ok: true, value: [] }),
+    speak: async (_options: unknown, handler: Heard) => {
+      const spoken = { written: [] as string[], ended: false, cancelled: false, handler };
+      speech.utterances.push(spoken);
+      return { ok: true, value: {
+        write: async (text: string) => { spoken.written.push(text); return { ok: true, value: undefined }; },
+        flush: async () => ({ ok: true, value: undefined }),
+        end: async () => { spoken.ended = true; return { ok: true, value: undefined }; },
+        cancel: () => { spoken.cancelled = true; },
+      } };
+    },
+  },
+};
+
 const preferences = new Map<string, unknown>();
 const clipboard: string[] = [];
 const modalAnswers: unknown[] = [];
@@ -126,6 +160,7 @@ function surfaceContext(type: SurfaceType, self: Instance): SurfaceContext & { l
   const panelId = self.panelId;
   return {
     ...installation.context(translations.en),
+    ...speechContext,
     currentSurface: { id: 'surface-1', title: () => 'Work laptop', type, language: () => 'en-US', inputs: () => (type === 'touch' ? ['touch'] : ['pointer', 'keyboard']) },
     surfacePreferences: {
       get: (key: string, fallback?: unknown) => (preferences.has(key) ? structuredClone(preferences.get(key)) : fallback ?? null),
@@ -193,6 +228,7 @@ Object.assign(window, {
   clipboard,
   modalAnswers,
   deck,
+  speech,
   // A person setting the fields of the Chat panel in front, in its Deck.
   setPanelValues: (values: Values) => {
     const target = deck.instances.find((instance) => instance.panelId !== 'chats' && instance.front);

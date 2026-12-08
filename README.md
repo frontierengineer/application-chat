@@ -95,6 +95,28 @@ named Chat, which starts empty.
 - **Other sessions**, such as an agent's sub-agents, are listed too, to watch
   and prompt.
 
+### Talking in real time
+
+The microphone button beside Attach turns a chat into a spoken one. Chat
+listens through the Speech Transcriber the person set as main and speaks
+through the Speech Synthesizer, wherever each is placed; the Transcription and
+Speech Applications, Initial Applications, offer them, and their settings tune
+them.
+
+- What the person says shows under the composer as it is heard. Once the
+  transcriber settles a phrase, after the pause its settings ask for, and a
+  quarter second passes with no new speech, it goes as the next prompt. Noise
+  the transcriber marks, such as `[BLANK_AUDIO]`, is never sent.
+- Each turn's reply is spoken as it streams, word by word, as one
+  interruptible utterance: code blocks, tables and markdown marks are not
+  said, a link is said by its words. Thoughts and tool calls are not spoken.
+- Speaking over the reply pauses it at once. If the transcriber hears words,
+  the rest of the reply is dropped, the agent's turn is cancelled, and what
+  the person said goes as the next prompt. A cough lets it play on.
+- A microphone, transcriber or synthesizer that cannot be had is said under
+  the composer in the platform's words; typing works throughout. Pressing the
+  button again lets go of the microphone and stops the reply.
+
 When a turn ends while no view shows its chat, Chat raises a notification:
 the agent waits on you. A chat starts its agent in the background, so a slow
 launch shows as Starting, and one that does not start says why.
@@ -130,6 +152,7 @@ source lists the chats for their inputs.
 | `surface.ts`, `src/actions.ts` | The surface registration and its actions. |
 | `src/link.ts` | How a chat, and a file the agent named, is opened in a target of the deck, on which key, values and title, and how Chats learns what the Chat panels show. |
 | `src/view/` | The panels: the list, the new chat form, the conversation and the composer, and a file the agent named. |
+| `src/view/realtime.ts`, `src/view/speakable.ts` | Talking in real time: listening, settling and sending what was said, speaking the reply, and what of it is said aloud. |
 | `src/shared.ts` | The chat record and the methods' input and output. |
 | `translations.json` | Every word a person reads, by token. |
 | `test/` | Unit tests of the methods and the prompt's attachments, and browser tests of the views. |
