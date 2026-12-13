@@ -821,3 +821,78 @@ test('the context used is drawn once the agent reports one, kept through a turn 
   assert.deepEqual(await page.evaluate<string[]>('window.lines'), ['Context 48k of 200k tokens · 0.02 USD', 'Context 48k of 200k tokens · 0.03 USD', 'Context 9k of 200k tokens · 0.04 USD'], 'and no other line was ever drawn');
   await page.close();
 });
+
+const USAGE = 'frontier-transcript [data-part="usage"]';
+const drawnFrame = (page: Page) => page.evaluate('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+const recorded = (page: Page, chatId: string) => page.evaluate<{ usage?: { contextUsed: number; costAmount: number } | null }>(`window.installation.store.peek(${JSON.stringify(`chats/${chatId}`)})`);
+
+// A chat as Frontier finds it when it starts again: its record alone, its agent not running.
+const released = (id: string, extra: Record<string, unknown>) => `window.installation.store.seed('chats/${id}', ${JSON.stringify({
+  id, title: `Chat ${id}`, runtimeId: 'github.com/frontierengineer/application-claude-code', workerId: 'w1', workspace: null, model: null, agentDefinitionId: null, personaId: null,
+  sessionId: null, agentSessionId: `agent-${id}`, createdAt: 1, lastPromptAt: 2, releasedAt: 3, ...extra,
+})});`;
+
+test('a chat reopened, as after Frontier restarts, shows its last context and cost at once and keeps them as it resumes; one recorded without them, or of another conversation, shows none', {}, async () => {
+  const usage = { agentSessionId: 'agent-kept', contextUsed: 48_000, contextWindow: 200_000, costAmount: 0.2, costCurrency: 'USD' };
+  const page = await open('compact', undefined, `${released('kept', { usage })}${released('old', {})}${released('left', { usage: { ...usage, agentSessionId: 'agent-before' } })}`);
+  const choose = async (id: string) => {
+    await page.getByRole('button', { name: new RegExp(`Chat ${id}`) }).click();
+    await page.getByRole('heading', { name: `Chat ${id}` }).waitFor();
+    await drawnFrame(page);
+  };
+  for (const id of ['old', 'left']) {
+    await choose(id);
+    assert.equal(await page.locator(USAGE).count(), 0, id);
+    await page.getByRole('button', { name: 'Back to chats' }).click();
+  }
+  await choose('kept');
+  assert.equal(await page.locator(USAGE).textContent(), 'Context 48k of 200k tokens · 0.2 USD', 'before its agent runs');
+  await shot(page, 'compact-context-reopened');
+  await page.getByLabel('Prompt', { exact: true }).fill('Carry on');
+  await page.getByRole('button', { name: 'Send' }).click();
+  await page.locator('.composer .status', { hasText: 'Running' }).waitFor();
+  assert.equal(await page.locator(USAGE).textContent(), 'Context 48k of 200k tokens · 0.2 USD', 'while its first turn runs');
+  await page.evaluate("window.stream('Done.')");
+  await page.evaluate('window.finish(0)');
+  await eventually(async () => (await page.locator(USAGE).textContent()) === 'Context 48k of 200k tokens · 0.01 USD', 'a turn reported as zero to change the cost alone');
+  await eventually(async () => (await recorded(page, 'kept')).usage?.costAmount === 0.01, 'the record to keep it');
+  assert.equal((await recorded(page, 'kept')).usage?.contextUsed, 48_000);
+  await page.close();
+});
+
+test('two Surfaces on one chat show the same context: one opened later from the record, both as it changes, and neither once the conversation starts afresh', {}, async () => {
+  const page = await open('deck');
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  await page.getByLabel('Prompt', { exact: true }).fill('Fix the flaky login test');
+  await page.getByLabel('Prompt', { exact: true }).press('Enter');
+  await page.locator('.composer .status', { hasText: 'Running' }).waitFor();
+  await page.evaluate("window.stream('Done.')");
+  await page.evaluate('window.finish(48_000)');
+  const chatId = await chatIdOf(page, 'Fix the flaky login test');
+  await eventually(async () => (await recorded(page, chatId)).usage?.contextUsed === 48_000, 'the Host to keep what the turn used');
+  // The second opens while a turn runs, so no history can be loaded and nothing has been streamed to it.
+  const first = page.locator('main.main').first();
+  const prompt = async (text: string) => {
+    await first.locator('.composer textarea').fill(text);
+    await first.locator('.composer textarea').press('Enter');
+    await eventually(async () => ((await first.locator('.composer .status').textContent()) ?? '').startsWith('Running'), 'the turn to run');
+  };
+  await prompt('Go on');
+  await page.evaluate(`window.mountView('phone', { chat: ${JSON.stringify(chatId)} })`);
+  const lines = () => page.locator(USAGE).allTextContents();
+  const both = (line: string) => eventually(async () => JSON.stringify(await lines()) === JSON.stringify([line, line]), `both to show ${line}`);
+  await both('Context 48k of 200k tokens · 0.01 USD');
+  await page.evaluate('window.finish(9_000)');
+  await both('Context 9k of 200k tokens · 0.02 USD');
+
+  await prompt('/clear');
+  await eventually(async () => (await lines()).length === 0, 'neither to show a context of the conversation cleared');
+  await page.evaluate('window.finish(null)');
+  await eventually(async () => (await recorded(page, chatId)).usage === null, 'the record to forget it');
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  assert.deepEqual(await lines(), [], 'nor once the conversation is loaded again');
+  await prompt('Now the next thing');
+  await page.evaluate('window.finish(3_000)');
+  await both('Context 3k of 200k tokens · 0.04 USD');
+  await page.close();
+});

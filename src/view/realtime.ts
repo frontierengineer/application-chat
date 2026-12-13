@@ -29,7 +29,7 @@ export interface RealtimeHost {
 export const SETTLE_MS = 250;
 
 // How long the agent's text must stand still, at the end of a sentence, before what is held of it is spoken though
-// nothing says the text is over. Agents stream a word every 20 to 150 ms.
+// nothing says the text is over. A judgement, not a measurement: how fast real models stream was not measured.
 export const QUIET_MS = 700;
 
 // A chat spoken in both directions. Each settled phrase the person says is sent as a prompt; each turn's reply

@@ -11,7 +11,7 @@ import type {
   TurnEvent,
   TurnFinishedEvent,
 } from '../../../application';
-import { type ChatPrompt, type ChatRecord, promptText } from '../shared.ts';
+import { type ChatPrompt, type ChatRecord, keptUsage, promptText, startsAfresh } from '../shared.ts';
 import { withoutSpoken } from '../spoken.ts';
 import { type Attachment, buildPrompt } from './attachments.ts';
 import { stateBadge, stateOf } from './app.ts';
@@ -124,8 +124,10 @@ export class Conversation {
   private shownPrompt: string | null = null;
   private fed = false;
   private readonly usage = new KnownUsage();
-  // The agent's own id for the conversation the usage is of.
+  // The conversation the usage is of, by the agent's own id, or the session's where the agent had given none.
   private usageOf: string | null = null;
+  // What the chat's record kept of the usage when this view last looked, as JSON.
+  private recordedUsage = 'null';
   private lastEventAt = 0;
   private stuck = true;
   private readonly jump = h('button', { type: 'button', class: 'jump', 'data-size': 'small', hidden: true });
@@ -286,6 +288,7 @@ export class Conversation {
     this.handle = handle;
     const session = handle.session();
     const active = session?.isActive() ?? false;
+    this.takeUsage(session);
     if ((session?.id ?? null) !== this.boundSessionId) this.bind(session);
     // An agent that opens again, as after its worker restarts, can replay what it could not while closed.
     else if (session && active && !this.wasActive && (this.replayUnavailable || this.historyProblem !== null || this.replayDoubted)) void this.loadHistory(session);
@@ -311,13 +314,35 @@ export class Conversation {
     this.lastFinished = null;
     this.queued = null;
     if (!session) return;
-    // A chat resumed on another session goes on with the same conversation, so what it was known to use still holds.
-    const conversation = session.agentSessionId();
-    if (conversation !== null && this.usageOf !== null && conversation !== this.usageOf) this.usage.forget();
-    this.usageOf = conversation ?? this.usageOf;
     this.subscriptions.push(session.transcript.follow((event) => this.onEvent(event)));
     this.subscriptions.push(session.watchTurns((event) => this.onTurn(event)));
     void this.loadHistory(session);
+  }
+
+  // The usage drawn starts from what the chat's record keeps, so a chat shows it as it opens, and takes what the Host
+  // writes there since, as after turns this view did not hear; while a turn runs, what it streams is newer. It is
+  // forgotten when the agent goes on in another conversation; a chat resumed on another session stays in its own.
+  private takeUsage(session: Session | null): void {
+    const before = JSON.stringify(this.usage.usage());
+    const kept = this.handle.record === null ? null : keptUsage(this.handle.record);
+    const recorded = JSON.stringify(kept);
+    if (recorded !== this.recordedUsage) {
+      this.recordedUsage = recorded;
+      if (!this.usage.known() || (session?.currentTurn() ?? null) === null) {
+        this.usage.start(kept);
+        this.usageOf = kept?.agentSessionId ?? null;
+      }
+    }
+    const conversation = session?.agentSessionId() ?? null;
+    if (session !== null && conversation !== null) {
+      if (this.usageOf !== null && this.usageOf !== conversation && this.usageOf !== session.id) this.usage.start(null);
+      this.usageOf = conversation;
+    }
+    if (JSON.stringify(this.usage.usage()) !== before) this.drawUsage();
+  }
+
+  private drawUsage(): void {
+    this.transcript.apply({ type: 'usage', usage: this.usage.usage(), timestamp: null });
   }
 
   private async loadHistory(session: Session): Promise<void> {
@@ -362,6 +387,10 @@ export class Conversation {
     // Events streaming in mean a turn runs, even one this view has not heard start, so no replay now is no proof.
     this.lastEventAt = Date.now();
     const typed = withoutSpoken(event);
+    if (typed?.type === 'turn_start' && startsAfresh(typed.userPrompt)) {
+      this.usage.start(null);
+      this.drawUsage();
+    }
     const drawn = typed === null ? null : this.usage.event(typed);
     // The prompt drawn while the chat started is this turn: the agent's own turn_start is not drawn twice.
     if (drawn?.type === 'turn_start' && this.shownPrompt !== null && drawn.userPrompt.trim() === this.shownPrompt.trim()) {

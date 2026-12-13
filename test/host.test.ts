@@ -346,3 +346,99 @@ test('a released chat started again by a spoken turn in the background keeps the
   await until(() => (installation.store.peek(at) as ChatRecord).starting === null, 'the start to finish');
   assert.deepEqual(toldOf(installation, 'session-2'), ['rules']);
 });
+
+const usageIn = (installation: FakeInstallation, chatId: string) => {
+  const usage = (installation.store.peek(`chats/${chatId}`) as ChatRecord).usage;
+  return usage ? [usage.agentSessionId, usage.contextUsed, usage.costAmount] : null;
+};
+const settle = (ms = 10) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('what each turn reports of its context and cost is kept with the chat, a zero or nothing never in place of a real one, through a release', async () => {
+  const { installation, call } = setup();
+  installation.agent = () => undefined;
+  const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1' }));
+  const turn = async (contextUsed: number | null, stopReason: 'end_turn' | 'cancelled' = 'end_turn') => {
+    const sent = value(await call<PromptChatOutput>('prompt-chat', { chatId: created.chatId, prompt: 'go' }));
+    installation.sessionMap.get(sent.sessionId as string)!.finish(sent.turnId as string, stopReason, contextUsed);
+    await settle();
+    return usageIn(installation, created.chatId);
+  };
+  assert.equal(usageIn(installation, created.chatId), null);
+  assert.deepEqual(await turn(48_000), ['agent-session-1', 48_000, 0.01]);
+  assert.deepEqual(await turn(0, 'cancelled'), ['agent-session-1', 48_000, 0.02], 'a turn counted as zero changes the cost alone');
+  assert.deepEqual(await turn(null), ['agent-session-1', 48_000, 0.02]);
+  assert.deepEqual(await turn(9_000), ['agent-session-1', 9_000, 0.04], 'a smaller one, as after a compaction, is newer');
+  assert.equal((installation.store.peek(`chats/${created.chatId}`) as ChatRecord).usage?.contextWindow, 200_000);
+  value(await call('release-chat', { chatId: created.chatId }));
+  assert.deepEqual(usageIn(installation, created.chatId), ['agent-session-1', 9_000, 0.04]);
+  assert.deepEqual(await turn(0), ['agent-session-1', 9_000, 0.01], 'the chat resumed goes on in the same conversation');
+});
+
+test('a new conversation forgets what the last one used: one the agent begins under another id, and one a command starts, once its turn begins', async () => {
+  const { installation, call } = setup();
+  installation.agent = () => undefined;
+  const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1' }));
+  const session = installation.sessionMap.get('session-1')!;
+  const send = async (prompt: string) => value(await call<PromptChatOutput>('prompt-chat', { chatId: created.chatId, prompt })).turnId as string;
+  const finish = async (turnId: string, contextUsed: number | null) => {
+    session.finish(turnId, 'end_turn', contextUsed);
+    await settle();
+    return usageIn(installation, created.chatId);
+  };
+  await finish(await send('one'), 48_000);
+  session.agentId = 'agent-afresh';
+  assert.equal(await finish(await send('two'), 0).then((usage) => usage?.[1]), 0, 'a context of the other conversation is not taken for this one\'s');
+  assert.deepEqual(await finish(await send('three'), 7_000), ['agent-afresh', 7_000, 0.03]);
+
+  for (const command of ['/clear', '/new', '/reset']) {
+    const running = await send('a long one');
+    const clearing = await send(command);
+    await settle();
+    assert.notEqual(usageIn(installation, created.chatId), null, `${command} waits for the turn before it`);
+    assert.equal(await finish(running, 50_000), null, `${command} began, after the turn before it reported`);
+    assert.equal(await finish(clearing, null), null, command);
+    assert.equal((await finish(await send('and on'), 3_000))?.[1], 3_000, command);
+  }
+  const compacting = await send('/compact');
+  assert.equal((await finish(compacting, null))?.[1], 3_000, 'a compaction goes on with the conversation');
+});
+
+test('the record keeps the newest report and every other change when turns end, a view renames and a Surface prompts at once', async () => {
+  const { installation, call } = setup();
+  installation.agent = () => undefined;
+  const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', title: 'Tidy', prompt: 'one' }));
+  const at = `chats/${created.chatId}`;
+  const session = installation.sessionMap.get('session-1')!;
+  const second = value(await call<PromptChatOutput>('prompt-chat', { chatId: created.chatId, prompt: 'two' }));
+  // The write of the first report is held up while all else happens.
+  const { store } = installation;
+  const put = store.putJsonEntry.bind(store);
+  let held = false;
+  store.putJsonEntry = async (options) => {
+    if (!held) {
+      held = true;
+      await settle(30);
+    }
+    return put(options);
+  };
+  session.finish(created.turn!.turnId, 'end_turn', 20_000);
+  session.finish(second.turnId as string, 'end_turn', 30_000);
+  value(await call<PromptChatOutput>('prompt-chat', { chatId: created.chatId, prompt: 'three' }));
+  const read = await store.getJsonEntry<ChatRecord>(at);
+  assert.ok(read.ok && read.value);
+  assert.ok((await put({ key: at, value: { ...read.value.value, title: 'Tidy up' }, revision: read.value.revision })).ok);
+  await settle(80);
+  const chat = store.peek(at) as ChatRecord;
+  assert.deepEqual([chat.title, chat.usage?.contextUsed, chat.usage?.costAmount], ['Tidy up', 30_000, 0.02]);
+  assert.ok(session.prompts.includes('three'));
+});
+
+test('a chat recorded before its usage was kept takes it from its next turn', async () => {
+  const { installation, call } = setup();
+  installation.agent = () => undefined;
+  installation.store.seed('chats/old', { id: 'old', title: 'Old', runtimeId: 'claude', workerId: 'w1', workspace: null, model: null, agentDefinitionId: null, personaId: null, sessionId: null, agentSessionId: 'agent-old', createdAt: 1, lastPromptAt: null, releasedAt: 2 });
+  const sent = value(await call<PromptChatOutput>('prompt-chat', { chatId: 'old', prompt: 'again' }));
+  installation.sessionMap.get(sent.sessionId as string)!.finish(sent.turnId as string, 'end_turn', 12_000);
+  await settle();
+  assert.deepEqual(usageIn(installation, 'old'), ['agent-old', 12_000, 0.01]);
+});

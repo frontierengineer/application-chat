@@ -169,8 +169,9 @@ test('a prompt the agent refuses is said and listening goes on', async () => {
   assert.deepEqual([fakes.phase, fakes.realtime.state().problem], ['listening', 'The agent is not running.']);
 });
 
-// Turns as OpenCode 1.19.6 and the Claude Agent adapter 0.108.0 streamed them, against a model server that answers the
-// same words, each event with the milliseconds from its prompt, as the platform translates them for an Application.
+// Turns as OpenCode 1.19.6 and the Claude Agent adapter 0.108.0 streamed them, as the platform translates them for an
+// Application. The events and their order are the agents' own; the words and the pace, in milliseconds from the prompt,
+// are those of the stand-in model server they were run against, so no model's speed is to be read from them.
 type Stream = readonly (readonly [number, TranscriptEvent])[];
 const streams = JSON.parse(readFileSync(new URL('./streams.json', import.meta.url), 'utf8')) as Record<'opencode' | 'claude-code', Record<'tool' | 'cancelled', Stream>>;
 

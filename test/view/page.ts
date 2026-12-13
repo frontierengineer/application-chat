@@ -273,8 +273,8 @@ Object.assign(window, {
     turn.session.emit({ type: 'text', id: `${turn.turnId}-answer`, delta: text.slice(20), partial: true, text: null, timestamp: installation.now() });
     return true;
   },
-  // Ends the turn, reporting the context used, a figure of its own when none is given.
-  finish: (contextUsed?: number) => {
+  // Ends the turn, reporting the context used: a figure of its own when none is given, nothing when it is null.
+  finish: (contextUsed?: number | null) => {
     const turn = live();
     if (!turn) return false;
     pending.shift();

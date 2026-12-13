@@ -6,6 +6,7 @@ import type {
   RuntimeModelSelection,
   Session,
   SessionCreateOptions,
+  SessionUsage,
   Unavailable,
 } from '../../../application';
 import {
@@ -16,8 +17,11 @@ import {
   type WorkspaceChoice,
   SEEN_MILLISECONDS,
   chatKey,
+  keptUsage,
+  latestUsage,
   newId,
   seenKey,
+  startsAfresh,
   titleFrom,
   workNameOf,
 } from '../shared.ts';
@@ -90,6 +94,7 @@ async function update(context: MethodCallContext, chatId: string, change: (chat:
     const loaded = await loadChat(context, chatId);
     if ('ok' in loaded) return loaded;
     const next = change(loaded.chat);
+    if (next === loaded.chat) return { ok: true, value: next };
     const saved = await save(context, next, loaded.revision);
     if (saved.ok) return { ok: true, value: next };
     if (saved.unavailable || !saved.retriable) return saved;
@@ -178,11 +183,14 @@ async function startSession(context: MethodCallContext, chat: ChatRecord, revisi
 }
 
 // The turns a chat's agent was sent, followed to their end, so the person hears of one that ends while no view
-// shows the chat: the agent then waits on them. started is the last turn the agent began, and rulesTurn one that
-// waits with the rules for real time in it, which the agent holds only once it begins.
+// shows the chat: the agent then waits on them. started is the last turn the agent began, rulesTurn one that waits
+// with the rules for real time in it, which the agent holds only once it begins, and freshTurn one whose prompt starts
+// the conversation afresh, which it does only then too. usageKept settles once all the turns said of usage is written.
 interface FollowedTurns {
   started: string | null;
   rulesTurn: string | null;
+  freshTurn: string | null;
+  usageKept: Promise<void>;
   unsubscribe(): void;
 }
 
@@ -192,15 +200,16 @@ function followTurns(context: MethodCallContext, chatId: string, session: Sessio
   const key = `${chatId} ${session.id}`;
   const known = followed.get(key);
   if (known) return known;
-  const turns: FollowedTurns = { started: null, rulesTurn: null, unsubscribe() {} };
+  const turns: FollowedTurns = { started: null, rulesTurn: null, freshTurn: null, usageKept: Promise.resolve(), unsubscribe() {} };
   followed.set(key, turns);
   const subscription = session.watchTurns((event) => {
     if (event.type === 'turn.started') {
       turns.started = event.turnId;
       if (turns.rulesTurn === event.turnId) void rulesHeld(context, chatId, session);
+      if (turns.freshTurn === event.turnId) keepUsage(context, chatId, session, turns, null);
     }
     if (event.type !== 'turn.finished') return;
-    void contextReported(context, chatId, event.usage?.contextUsed ?? 0);
+    if (event.usage !== null) keepUsage(context, chatId, session, turns, event.usage);
     void notifyFinished(context, chatId, event.stopReason, event.error);
   });
   turns.unsubscribe = () => subscription.unsubscribe();
@@ -237,20 +246,29 @@ async function rulesHeld(context: MethodCallContext, chatId: string, session: Se
   await update(context, chatId, (current) => ({ ...current, spokenRules: { agentSessionId: conversationOf(session, current), contextUsed: 0 } }));
 }
 
+// Keeps on the chat's record what a turn reported, or null once one starts the conversation afresh. Each is written
+// after the one before it, as a write that has to be made again, where a view or a prompt wrote the record first, would
+// otherwise put an older report over a newer one.
+function keepUsage(context: MethodCallContext, chatId: string, session: Session, turns: FollowedTurns, reported: SessionUsage | null): void {
+  turns.usageKept = turns.usageKept
+    .then(async () => {
+      const kept = await update(context, chatId, (chat) => (chat.sessionId !== session.id ? chat : reported === null ? { ...chat, usage: null } : withReport(chat, session, reported)));
+      if (!kept.ok) void context.logger.warn('What a turn used was not kept on its chat', { chatId, reason: kept.message });
+    })
+    .catch((thrown: unknown) => void context.logger.warn('What a turn used was not kept on its chat', { chatId, reason: String(thrown) }));
+}
+
 // A conversation's context only grows until the agent compacts it, so a report of less than half the most it has held
-// says the rules may be gone, and the next spoken turn carries them again. Zero is no report: an agent gives it for a
-// turn it did not count.
-async function contextReported(context: MethodCallContext, chatId: string, contextUsed: number): Promise<void> {
-  if (contextUsed <= 0) return;
-  const loaded = await loadChat(context, chatId);
-  if ('ok' in loaded || !loaded.chat.spokenRules) return;
-  const most = loaded.chat.spokenRules.contextUsed;
-  if (contextUsed >= most / 2 && contextUsed <= most) return;
-  await update(context, chatId, (current) => {
-    const rules = current.spokenRules;
-    if (!rules) return current;
-    return { ...current, spokenRules: contextUsed < rules.contextUsed / 2 ? null : { ...rules, contextUsed: Math.max(contextUsed, rules.contextUsed) } };
-  });
+// says the rules for real time may be gone, and the next spoken turn carries them again. Zero is no report: an agent
+// gives it for a turn it did not count.
+function withReport(chat: ChatRecord, session: Session, reported: SessionUsage): ChatRecord {
+  const { contextUsed, costAmount } = reported;
+  if (contextUsed <= 0 && costAmount === null) return chat;
+  const current: ChatRecord = { ...chat, agentSessionId: agentSessionOf(session, chat.agentSessionId) };
+  const next: ChatRecord = { ...current, usage: { ...latestUsage(keptUsage(current), reported), agentSessionId: conversationOf(session, current) } };
+  const rules = chat.spokenRules;
+  if (rules && contextUsed > 0) next.spokenRules = contextUsed < rules.contextUsed / 2 ? null : { ...rules, contextUsed: Math.max(contextUsed, rules.contextUsed) };
+  return next;
 }
 
 async function send(context: MethodCallContext, chat: ChatRecord, session: Session, prompt: ChatPrompt, spoken: boolean): Promise<Answer<PromptChatOutput>> {
@@ -262,6 +280,10 @@ async function send(context: MethodCallContext, chat: ChatRecord, session: Sessi
   // A queued turn may be cancelled or replaced before the agent has it, so the rules in it count once it starts.
   const waits = queued && turns.started !== turnId;
   if (rules && waits) turns.rulesTurn = turnId;
+  if (startsAfresh(prompt)) {
+    turns.freshTurn = turnId;
+    if (turns.started === turnId) keepUsage(context, chat.id, session, turns, null);
+  }
   await update(context, chat.id, (current) => ({
     ...current,
     lastPromptAt: Date.now(),

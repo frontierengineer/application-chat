@@ -77,9 +77,14 @@ named Chat, which starts empty.
   one the agent reported: none until it reports one, and a smaller one, as after
   a compaction, takes its place. A context of zero is no report, as OpenCode
   gives it for a turn that was cancelled, that failed or whose provider counted
-  no tokens, so it changes the cost alone. The composer shows whether the turn is
-  waiting or running, and for how long. The prompt a chat starts with shows at
-  once, and the whole conversation loads again from the agent when a turn ends.
+  no tokens, so it changes the cost alone. The chat's record keeps both as each
+  turn ends, so a chat opened again, on any surface or after Frontier restarts,
+  shows them at once. They are forgotten when the agent goes on in another
+  conversation, and when a turn of `/clear`, `/new` or `/reset` begins. A
+  session no chat runs has no record, so it shows them from its next turn. The
+  composer shows whether the turn is waiting or running, and for how long. The
+  prompt a chat starts with shows at once, and the whole conversation loads
+  again from the agent when a turn ends.
 - **The next prompt** can be sent while a turn runs. It waits, and a newer one
   replaces it. A queued prompt can be canceled, and a running turn stopped,
   keeping what the agent wrote.
@@ -192,7 +197,7 @@ source lists the chats for their inputs.
 | `src/view/realtime.ts`, `src/view/speakable.ts` | Talking in real time: listening, settling and sending what was said, speaking the reply, and what of it is said aloud. |
 | `src/shared.ts` | The chat record and the methods' input and output. |
 | `translations.json` | Every word a person reads, by token. |
-| `test/` | Unit tests of the methods, the prompt and real-time talk, and browser tests of the views. `test/streams.json` holds turns as OpenCode and Claude Code really stream and replay them. |
+| `test/` | Unit tests of the methods, the prompt and real-time talk, and browser tests of the views. `test/streams.json` holds the events, in their order, that OpenCode and Claude Code streamed and replayed against a stand-in model server; their pace is that server's, not a model's. |
 
 The views are plain semantic HTML and the Design System's `frontier-*`
 elements: the open chat is a stack of a header row, a `frontier-scroll`

@@ -236,12 +236,13 @@ export class FakeSession {
     await this.installation.agent(this, turnId, prompt);
   }
 
-  finish(turnId: string, stopReason: 'end_turn' | 'cancelled' = 'end_turn', contextUsed = 1200 * this.turns): void {
+  // Ends the turn with the context it used, or null for an agent that reports nothing of it.
+  finish(turnId: string, stopReason: 'end_turn' | 'cancelled' = 'end_turn', contextUsed: number | null = 1200 * this.turns): void {
     if (this.turn?.turnId !== turnId) return;
-    const usage = { contextUsed, contextWindow: 200000, costAmount: 0.01 * this.turns, costCurrency: 'USD' };
+    const usage = contextUsed === null ? null : { contextUsed, contextWindow: 200000, costAmount: 0.01 * this.turns, costCurrency: 'USD' };
     // No agent replays what a turn used, nor its end.
-    this.emit({ type: 'usage', usage, timestamp: this.installation.now() }, []);
-    this.emit({ type: 'done', stopReason, usage, timestamp: this.installation.now() }, []);
+    if (usage !== null) this.emit({ type: 'usage', usage, timestamp: this.installation.now() }, []);
+    this.emit({ type: 'done', stopReason, usage: usage ?? { contextUsed: 0, contextWindow: 0, costAmount: null, costCurrency: null }, timestamp: this.installation.now() }, []);
     this.turn = null;
     this.turnWatchers.emit({ type: 'turn.finished', sessionId: this.id, turnId, timestamp: this.installation.now(), stopReason, error: null, usage, tokens: null });
     this.installation.changed('session', this.id);

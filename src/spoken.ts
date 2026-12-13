@@ -1,5 +1,5 @@
 import type { PromptContentPart, TranscriptEvent } from '../../application';
-import { type ChatPrompt, promptText } from './shared.ts';
+import { type ChatPrompt, promptText, startsAfresh } from './shared.ts';
 
 // What an agent is told of a turn spoken in real time. The Application Interface gives a prompt no system or developer
 // message and a part no audience, so it goes as a text part of its own after the person's words, in the tag agents
@@ -36,5 +36,5 @@ export function withoutSpoken(event: TranscriptEvent): TranscriptEvent | null {
 
 // Whether a prompt is an agent's command to compact its conversation or start it afresh, which loses the rules.
 export function losesRules(prompt: ChatPrompt): boolean {
-  return /^\/(compact|clear|new|reset)(\s|$)/.test(promptText(prompt).trim());
+  return startsAfresh(prompt) || /^\/compact(\s|$)/.test(promptText(prompt).trim());
 }

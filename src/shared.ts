@@ -1,4 +1,4 @@
-import type { PromptContentPart, RuntimeModelSelection } from '../../application';
+import type { PromptContentPart, RuntimeModelSelection, SessionUsage } from '../../application';
 
 export const applicationId = 'github.com/frontierengineer/application-chat';
 
@@ -29,6 +29,14 @@ export interface ChatRecord {
   // reported since, as a fall well below that is a compaction, which may have lost them. null or absent when the next
   // spoken turn is to carry them.
   spokenRules?: { agentSessionId: string; contextUsed: number } | null;
+  // The context and cost the agent last truly reported, and the conversation they are of, so a view shows them at once.
+  // Read it through keptUsage. null or absent when nothing is known of the conversation the chat is in.
+  usage?: ChatUsage | null;
+}
+
+// agentSessionId is the agent's own id for the conversation, or the session's while the agent has given none.
+export interface ChatUsage extends SessionUsage {
+  agentSessionId: string;
 }
 
 export type ChatPrompt = string | readonly PromptContentPart[];
@@ -78,6 +86,30 @@ export type PromptChatOutput = {
   turnId: string | null;
   queued: boolean;
 };
+
+// The usage known once the agent reports again. It may report a context of zero for a turn that was cancelled, that
+// failed or whose provider counted no tokens, and no cost while a turn runs, so each figure is kept until a newer real
+// one takes its place, higher or lower. A context of zero, in what is known, is one not known yet.
+export function latestUsage(known: SessionUsage | null, reported: SessionUsage): SessionUsage {
+  const cost = reported.costAmount !== null ? reported : known;
+  return {
+    contextUsed: reported.contextUsed > 0 ? reported.contextUsed : (known?.contextUsed ?? 0),
+    contextWindow: reported.contextWindow > 0 ? reported.contextWindow : (known?.contextWindow ?? 0),
+    costAmount: cost?.costAmount ?? null,
+    costCurrency: cost?.costCurrency ?? null,
+  };
+}
+
+// The usage a chat's record keeps of the conversation the chat is in, not of one its agent has left.
+export function keptUsage(chat: ChatRecord): ChatUsage | null {
+  const usage = chat.usage ?? null;
+  return usage !== null && (usage.agentSessionId === chat.agentSessionId || usage.agentSessionId === chat.sessionId) ? usage : null;
+}
+
+// Whether a prompt is an agent's command to start its conversation afresh, which it may do under the same id.
+export function startsAfresh(prompt: ChatPrompt): boolean {
+  return /^\/(clear|new|reset)(\s|$)/.test(promptText(prompt).trim());
+}
 
 export function chatKey(chatId: string): string {
   return `chats/${chatId}`;
