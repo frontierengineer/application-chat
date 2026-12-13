@@ -763,9 +763,9 @@ test('real-time talk: the toggle beside Attach listens, sends what is said once 
 test('real-time talk with no transcriber placed says why, and the toggle stays off', {}, async () => {
   const page = await open('deck');
   await startChat(page, 'Hello');
-  await page.evaluate("window.speech.liveAnswer = { ok: false, unavailable: true, message: 'No Speech Transcriber is placed. Place it in the Speech tab of the Workers view.' }");
+  await page.evaluate("window.speech.liveAnswer = { ok: false, unavailable: true, message: 'No Speech Transcriber is placed. Place it in the Speech tab of Settings, on a Workstation.' }");
   await page.getByRole('button', { name: 'Talk in real time' }).click();
-  await page.getByText('Real-time talk cannot listen: No Speech Transcriber is placed. Place it in the Speech tab of the Workers view.').waitFor();
+  await page.getByText('Real-time talk cannot listen: No Speech Transcriber is placed. Place it in the Speech tab of Settings, on a Workstation.').waitFor();
   assert.equal(await page.getByRole('button', { name: 'Talk in real time' }).getAttribute('aria-pressed'), 'false');
   await shot(page, 'realtime-unavailable');
   await page.evaluate('window.speech.liveAnswer = null');

@@ -156,7 +156,7 @@
     "new.no_persona": "No persona",
     "new.no_runtimes": "A chat needs a runtime, and none is installed. Install an Application that offers one, such as Claude Code or OpenCode, from the Applications view.",
     "new.no_runtimes_heading": "No runtime yet",
-    "new.no_workers": "A chat runs its agent on a worker. Pair one from the Workers view.",
+    "new.no_workers": "A chat runs its agent on a worker. Pair one from the Devices view.",
     "new.no_workers_heading": "No worker yet",
     "new.no_workspace": "No workspace",
     "new.no_workspaces": "This worker has no workspace, so the chat runs in a directory kept for chats without a workspace. Set one up on this worker from the Workspaces view.",
