@@ -231,7 +231,7 @@ test('a turn that ends while no view shows its chat raises a notification; one t
   const session = installation.sessionMap.get(created.sessionId as string)!;
   session.finish(created.turn!.turnId);
   await until(() => installation.notified.length === 1, 'the notification');
-  assert.deepEqual(installation.notified[0], { title: 'Tidy: the agent finished', body: 'It waits for your next prompt in Chat.', priority: 'normal' });
+  assert.deepEqual(installation.notified[0], { title: 'Tidy: the agent finished', body: 'It waits for your next prompt in Chat.', priority: 'normal', key: created.chatId }, 'one Notification a chat, its newest');
   await installation.store.putJson({ key: `seen/${created.chatId}`, value: { at: Date.now() } });
   const sent = value(await call<PromptChatOutput>('prompt-chat', { chatId: created.chatId, prompt: 'And the changelog' }));
   session.finish(sent.turnId as string);

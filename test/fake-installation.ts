@@ -310,7 +310,7 @@ export class FakeInstallation {
   // How long after a session is created its agent reports the modes it offers.
   reportDelay = 0;
   agentModes: SessionMode[] = [{ id: 'default', name: 'Default', description: null }, { id: 'plan', name: 'Plan', description: 'Plans before it acts' }];
-  notified: { title: string; body?: string; priority: string }[] = [];
+  notified: { title: string; body?: string; priority: string; key?: string }[] = [];
   readonly store = new FakeStore();
   readonly sessionMap = new Map<string, FakeSession>();
   runtimes: FakeRuntime[] = [];
@@ -381,7 +381,7 @@ export class FakeInstallation {
       translate: (token: string) => translations[token] ?? token,
       store: this.store,
       logger: { debug: async () => {}, info: async () => {}, warn: async () => {}, error: async () => {} },
-      notifications: { create: async (notification: { title: string; body?: string; priority: string }) => { installation.notified.push(notification); return ok({ id: `notification-${installation.notified.length}` }); } },
+      notifications: { create: async (notification: { title: string; body?: string; priority: string; key?: string }) => { installation.notified.push(notification); return ok({ id: `notification-${installation.notified.length}` }); } },
       sessions: {
         async create(options: SessionCreateOptions) {
           installation.createOptions.push(options);

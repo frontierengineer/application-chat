@@ -232,6 +232,7 @@ async function notifyFinished(context: MethodCallContext, chatId: string, stopRe
     title: t(context, done ? 'notify.finished' : 'notify.stopped', { title: loaded.chat.title }),
     body: error ?? t(context, done ? 'notify.finished_body' : 'notify.stopped_body'),
     priority: 'normal',
+    key: chatId,
   });
   if (!created.ok) void context.logger.warn('A finished turn was not notified', { chatId, reason: created.message });
 }
