@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import type { Failure, MethodCallContext } from '../../application';
 import { registration } from '../host.ts';
 import type { ChatRecord, CreateChatOutput, PromptChatOutput } from '../src/shared.ts';
+import { RULES } from '../src/spoken.ts';
 import { FakeInstallation } from './fake-installation.ts';
 
 const translations = (JSON.parse(readFileSync(new URL('../translations.json', import.meta.url), 'utf8')) as { en: Record<string, string> }).en;
@@ -251,4 +252,97 @@ test('create-chat takes the id a view opened the chat\'s tab on, and refuses one
     assert.equal(refused.field, 'chatId', `chatId ${String(chatId)}`);
   }
   assert.equal(installation.createOptions.length, 1, 'no session starts for a chat that is refused');
+});
+
+// What each prompt the session was sent tells its agent of real time: nothing, the marker, or the rules with it.
+const toldOf = (installation: FakeInstallation, sessionId: string): string[] =>
+  installation.sessionMap.get(sessionId)!.prompts.map((prompt) => {
+    const block = typeof prompt === 'string' ? undefined : prompt.slice(1).find((part) => part.type === 'text');
+    if (block?.type !== 'text' || !block.text.includes('Real-time voice turn')) return 'nothing';
+    return block.text.includes(RULES) ? 'rules' : 'marker';
+  });
+
+test('a chat\'s first spoken turn carries the rules for real time, each later one the marker alone and a typed one nothing, through a release and a restart of the Host', async () => {
+  const { installation, call } = setup();
+  const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', prompt: 'Hello' }));
+  const at = `chats/${created.chatId}`;
+  assert.equal((installation.store.peek(at) as ChatRecord).spokenRules ?? null, null, 'a chat never spoken to is told nothing');
+  const say = async (prompt: string, spoken = true) => {
+    const sent = value(await call<PromptChatOutput>('prompt-chat', { chatId: created.chatId, prompt, spoken }));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return sent;
+  };
+  await say('Now run it.');
+  await say('And again.');
+  await say('A typed one', false);
+  await say('One more.');
+  assert.deepEqual(toldOf(installation, 'session-1'), ['nothing', 'rules', 'marker', 'nothing', 'marker']);
+  assert.deepEqual(installation.sessionMap.get('session-1')!.prompts[3], 'A typed one', 'a typed prompt goes as it was written');
+  assert.equal((installation.store.peek(at) as ChatRecord).spokenRules?.agentSessionId, 'agent-session-1');
+  value(await call('release-chat', { chatId: created.chatId }));
+  await say('Back again.');
+  assert.deepEqual(toldOf(installation, 'session-2'), ['marker'], 'the resumed conversation still holds them');
+  assert.equal((installation.store.peek(at) as ChatRecord).title, 'Hello');
+});
+
+test('an agent whose conversation began afresh, or was compacted or cleared, is sent the rules again with the next spoken turn', async () => {
+  const { installation, call } = setup();
+  installation.agent = () => undefined;
+  const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1' }));
+  const session = installation.sessionMap.get('session-1')!;
+  const turn = async (prompt: string, contextUsed: number, spoken = true) => {
+    const sent = value(await call<PromptChatOutput>('prompt-chat', { chatId: created.chatId, prompt, spoken }));
+    session.finish(sent.turnId as string, 'end_turn', contextUsed);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  };
+  await turn('one', 40_000);
+  await turn('two', 90_000);
+  await turn('three, cancelled, which the agent counts as zero', 0);
+  await turn('four', 60_000);
+  assert.deepEqual(toldOf(installation, 'session-1'), ['rules', 'marker', 'marker', 'marker']);
+  await turn('five, in which the agent compacts by itself', 30_000);
+  await turn('six', 31_000);
+  await turn('seven', 32_000);
+  assert.deepEqual(toldOf(installation, 'session-1').slice(4), ['marker', 'rules', 'marker']);
+  await turn('/compact', 32_000, false);
+  await turn('eight', 20_000);
+  await turn('nine', 20_000);
+  assert.deepEqual(toldOf(installation, 'session-1').slice(7), ['nothing', 'rules', 'marker']);
+  session.agentId = 'agent-afresh';
+  await turn('ten', 5_000);
+  await turn('eleven', 5_000);
+  assert.deepEqual(toldOf(installation, 'session-1').slice(10), ['rules', 'marker']);
+});
+
+test('rules in a queued turn count only once the agent begins it: one cancelled or replaced while it waits leaves them to the next', async () => {
+  const { installation, call } = setup();
+  installation.agent = () => undefined;
+  const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', prompt: 'long task' }));
+  const session = installation.sessionMap.get('session-1')!;
+  const say = async (prompt: string) => value(await call<PromptChatOutput>('prompt-chat', { chatId: created.chatId, prompt, spoken: true }));
+  const first = await say('one');
+  assert.equal(first.queued, true);
+  await session.cancel(first.turnId as string);
+  await say('two');
+  const third = await say('three');
+  assert.deepEqual(toldOf(installation, 'session-1'), ['nothing', 'rules', 'rules', 'rules']);
+  session.finish(created.turn!.turnId);
+  await until(() => Boolean((installation.store.peek(`chats/${created.chatId}`) as ChatRecord).spokenRules), 'the rules to be held');
+  session.finish(third.turnId as string);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  await say('four');
+  assert.equal(toldOf(installation, 'session-1').at(-1), 'marker');
+});
+
+test('a released chat started again by a spoken turn in the background keeps the person\'s words alone as the prompt it starts with', async () => {
+  const { installation, call } = setup();
+  const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', prompt: 'Hello' }));
+  value(await call('release-chat', { chatId: created.chatId }));
+  installation.createDelay = 20;
+  value(await call<PromptChatOutput>('prompt-chat', { chatId: created.chatId, prompt: 'Carry on.', spoken: true, wait: false }));
+  const at = `chats/${created.chatId}`;
+  await until(() => Boolean((installation.store.peek(at) as ChatRecord).starting), 'the start to be recorded');
+  assert.equal((installation.store.peek(at) as ChatRecord).starting?.prompt, 'Carry on.');
+  await until(() => (installation.store.peek(at) as ChatRecord).starting === null, 'the start to finish');
+  assert.deepEqual(toldOf(installation, 'session-2'), ['rules']);
 });

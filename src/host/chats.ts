@@ -21,6 +21,7 @@ import {
   titleFrom,
   workNameOf,
 } from '../shared.ts';
+import { losesRules, spokenPrompt } from '../spoken.ts';
 import { failure, text } from '../text.ts';
 
 type Answer<T> = T | Failure | Unavailable;
@@ -177,17 +178,33 @@ async function startSession(context: MethodCallContext, chat: ChatRecord, revisi
 }
 
 // The turns a chat's agent was sent, followed to their end, so the person hears of one that ends while no view
-// shows the chat: the agent then waits on them.
-const followed = new Map<string, { unsubscribe(): void }>();
+// shows the chat: the agent then waits on them. started is the last turn the agent began, and rulesTurn one that
+// waits with the rules for real time in it, which the agent holds only once it begins.
+interface FollowedTurns {
+  started: string | null;
+  rulesTurn: string | null;
+  unsubscribe(): void;
+}
 
-function followTurns(context: MethodCallContext, chatId: string, session: Session): void {
+const followed = new Map<string, FollowedTurns>();
+
+function followTurns(context: MethodCallContext, chatId: string, session: Session): FollowedTurns {
   const key = `${chatId} ${session.id}`;
-  if (followed.has(key)) return;
+  const known = followed.get(key);
+  if (known) return known;
+  const turns: FollowedTurns = { started: null, rulesTurn: null, unsubscribe() {} };
+  followed.set(key, turns);
   const subscription = session.watchTurns((event) => {
+    if (event.type === 'turn.started') {
+      turns.started = event.turnId;
+      if (turns.rulesTurn === event.turnId) void rulesHeld(context, chatId, session);
+    }
     if (event.type !== 'turn.finished') return;
+    void contextReported(context, chatId, event.usage?.contextUsed ?? 0);
     void notifyFinished(context, chatId, event.stopReason, event.error);
   });
-  followed.set(key, subscription);
+  turns.unsubscribe = () => subscription.unsubscribe();
+  return turns;
 }
 
 function unfollow(chatId: string, sessionId: string | null): void {
@@ -210,18 +227,51 @@ async function notifyFinished(context: MethodCallContext, chatId: string, stopRe
   if (!created.ok) void context.logger.warn('A finished turn was not notified', { chatId, reason: created.message });
 }
 
-async function send(context: MethodCallContext, chat: ChatRecord, session: Session, prompt: ChatPrompt): Promise<Answer<PromptChatOutput>> {
-  followTurns(context, chat.id, session);
-  const receipt = await session.prompt({ prompt });
+// The conversation the rules for real time are held in: the agent's own id for it, so a chat resumed on another session
+// still holds them and one whose agent began afresh does not.
+function conversationOf(session: Session, chat: ChatRecord): string {
+  return agentSessionOf(session, chat.agentSessionId) ?? session.id;
+}
+
+async function rulesHeld(context: MethodCallContext, chatId: string, session: Session): Promise<void> {
+  await update(context, chatId, (current) => ({ ...current, spokenRules: { agentSessionId: conversationOf(session, current), contextUsed: 0 } }));
+}
+
+// A conversation's context only grows until the agent compacts it, so a report of less than half the most it has held
+// says the rules may be gone, and the next spoken turn carries them again. Zero is no report: an agent gives it for a
+// turn it did not count.
+async function contextReported(context: MethodCallContext, chatId: string, contextUsed: number): Promise<void> {
+  if (contextUsed <= 0) return;
+  const loaded = await loadChat(context, chatId);
+  if ('ok' in loaded || !loaded.chat.spokenRules) return;
+  const most = loaded.chat.spokenRules.contextUsed;
+  if (contextUsed >= most / 2 && contextUsed <= most) return;
+  await update(context, chatId, (current) => {
+    const rules = current.spokenRules;
+    if (!rules) return current;
+    return { ...current, spokenRules: contextUsed < rules.contextUsed / 2 ? null : { ...rules, contextUsed: Math.max(contextUsed, rules.contextUsed) } };
+  });
+}
+
+async function send(context: MethodCallContext, chat: ChatRecord, session: Session, prompt: ChatPrompt, spoken: boolean): Promise<Answer<PromptChatOutput>> {
+  const turns = followTurns(context, chat.id, session);
+  const rules = spoken && chat.spokenRules?.agentSessionId !== conversationOf(session, chat);
+  const receipt = await session.prompt({ prompt: spoken ? spokenPrompt(prompt, rules) : prompt });
   if (!receipt.ok) return receipt;
+  const { turnId, queued } = receipt.value;
+  // A queued turn may be cancelled or replaced before the agent has it, so the rules in it count once it starts.
+  const waits = queued && turns.started !== turnId;
+  if (rules && waits) turns.rulesTurn = turnId;
   await update(context, chat.id, (current) => ({
     ...current,
     lastPromptAt: Date.now(),
     agentSessionId: agentSessionOf(session, current.agentSessionId),
     starting: null,
     startFailure: null,
+    ...(rules && !waits ? { spokenRules: { agentSessionId: conversationOf(session, current), contextUsed: 0 } } : {}),
+    ...(losesRules(prompt) ? { spokenRules: null } : {}),
   }));
-  return { sessionId: session.id, turnId: receipt.value.turnId, queued: receipt.value.queued };
+  return { sessionId: session.id, turnId, queued };
 }
 
 // A start that has run for ten minutes is taken as lost, as when the Host restarted under it, and may be made again.
@@ -323,7 +373,7 @@ async function firstStart(
     return startFailed(context, chat.id, recorded);
   }
   if (prompt === undefined) return { sessionId: session.id, turn: null };
-  const sent = await send(context, recorded.value, session, prompt);
+  const sent = await send(context, recorded.value, session, prompt, false);
   if ('ok' in sent) return startFailed(context, chat.id, sent);
   return { sessionId: session.id, turn: { turnId: sent.turnId as string, queued: sent.queued } };
 }
@@ -337,13 +387,14 @@ async function startFailed<F extends Failure | Unavailable>(context: MethodCallC
 export async function promptChat(context: MethodCallContext, input: Record<string, unknown>): Promise<Answer<PromptChatOutput>> {
   const prompt = readPrompt(input.prompt);
   if (prompt === null) return bad(context, 'prompt', 'error.prompt_shape');
+  const spoken = input.spoken === true;
   const loaded = await loadChat(context, input.chatId);
   if ('ok' in loaded) return loaded;
   const live = await sessionOf(context, loaded.chat);
   if (live && !live.ok) return live;
-  if (live && live.ok) return send(context, loaded.chat, live.value, prompt);
+  if (live && live.ok) return send(context, loaded.chat, live.value, prompt, spoken);
   if (stillStarting(loaded.chat)) return failure(t(context, 'error.starting'), true);
-  const started = restart(context, loaded.chat.id, prompt);
+  const started = restart(context, loaded.chat.id, prompt, spoken);
   if (!wantsWait(input)) {
     void started;
     return { sessionId: null, turnId: null, queued: true };
@@ -353,7 +404,7 @@ export async function promptChat(context: MethodCallContext, input: Record<strin
 
 // Starts a released chat again on a fresh session that continues its conversation, then sends the prompt, if any;
 // the record says it is starting meanwhile, and keeps why when it does not.
-async function restart(context: MethodCallContext, chatId: string, prompt: ChatPrompt | null): Promise<Answer<PromptChatOutput>> {
+async function restart(context: MethodCallContext, chatId: string, prompt: ChatPrompt | null, spoken: boolean): Promise<Answer<PromptChatOutput>> {
   const marked = await update(context, chatId, (current) => ({ ...current, starting: { since: Date.now(), prompt }, startFailure: null }));
   if (!marked.ok) return marked;
   const loaded = await loadChat(context, chatId);
@@ -366,7 +417,7 @@ async function restart(context: MethodCallContext, chatId: string, prompt: ChatP
     if (!done.ok) return done;
     return { sessionId: started.session.id, turnId: null, queued: false };
   }
-  const sent = await send(context, started.chat, started.session, prompt);
+  const sent = await send(context, started.chat, started.session, prompt, spoken);
   if ('ok' in sent) return startFailed(context, chatId, sent);
   return sent;
 }
@@ -378,7 +429,7 @@ export async function resumeChat(context: MethodCallContext, input: Record<strin
   if (live && !live.ok) return live;
   if (live && live.ok) return { sessionId: live.value.id };
   if (stillStarting(loaded.chat)) return failure(t(context, 'error.starting'), true);
-  const started = restart(context, loaded.chat.id, null);
+  const started = restart(context, loaded.chat.id, null, false);
   if (!wantsWait(input)) {
     void started;
     return { sessionId: null };

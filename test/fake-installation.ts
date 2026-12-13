@@ -156,6 +156,8 @@ export class FakeSession {
   capabilities: PromptCapabilities = { image: true, audio: false, embeddedContext: true };
   history: TranscriptEvent[] = [];
   replay = true;
+  // How many times a view was given the history.
+  replays = 0;
   turn: { turnId: string; startedAt: number | null } | null = null;
   queued: { turnId: string; prompt: SessionPromptOptions['prompt'] } | null = null;
   prompts: SessionPromptOptions['prompt'][] = [];
@@ -199,8 +201,8 @@ export class FakeSession {
     this.installation.changed('session', this.id);
   }
 
-  emit(event: TranscriptEvent): void {
-    this.history.push(event);
+  emit(event: TranscriptEvent, replayed: readonly TranscriptEvent[] = [event]): void {
+    this.history.push(...replayed);
     this.followers.emit(event);
   }
 
@@ -224,18 +226,22 @@ export class FakeSession {
     this.turn = { turnId, startedAt: this.installation.now() };
     this.turnWatchers.emit({ type: 'turn.started', sessionId: this.id, turnId, timestamp: this.installation.now() });
     this.installation.changed('session', this.id);
-    const text = typeof prompt === 'string' ? prompt : prompt.map((part) => (part.type === 'text' ? part.text : '')).join('');
-    this.emit({ type: 'turn_start', userPrompt: text, turnId, timestamp: this.installation.now() });
+    // A turn starts live with its prompt's texts joined by a line break; replayed, an agent gives each text by itself.
+    const texts = typeof prompt === 'string' ? [prompt] : prompt.flatMap((part) => (part.type === 'text' ? [part.text] : []));
+    const start = (userPrompt: string, id: string | null): TranscriptEvent => ({ type: 'turn_start', userPrompt, turnId: id, timestamp: this.installation.now() });
+    this.emit(start(texts.join('\n'), turnId), texts.map((text) => start(text, null)));
     if (typeof prompt !== 'string') {
       for (const part of prompt) if (part.type === 'image') this.emit({ type: 'attachment', channel: 'user', content: part, timestamp: null });
     }
     await this.installation.agent(this, turnId, prompt);
   }
 
-  finish(turnId: string, stopReason: 'end_turn' | 'cancelled' = 'end_turn'): void {
+  finish(turnId: string, stopReason: 'end_turn' | 'cancelled' = 'end_turn', contextUsed = 1200 * this.turns): void {
     if (this.turn?.turnId !== turnId) return;
-    const usage = { contextUsed: 1200 * this.turns, contextWindow: 200000, costAmount: 0.01 * this.turns, costCurrency: 'USD' };
-    this.emit({ type: 'done', stopReason, usage, timestamp: this.installation.now() });
+    const usage = { contextUsed, contextWindow: 200000, costAmount: 0.01 * this.turns, costCurrency: 'USD' };
+    // No agent replays what a turn used, nor its end.
+    this.emit({ type: 'usage', usage, timestamp: this.installation.now() }, []);
+    this.emit({ type: 'done', stopReason, usage, timestamp: this.installation.now() }, []);
     this.turn = null;
     this.turnWatchers.emit({ type: 'turn.finished', sessionId: this.id, turnId, timestamp: this.installation.now(), stopReason, error: null, usage, tokens: null });
     this.installation.changed('session', this.id);
@@ -283,6 +289,7 @@ export class FakeSession {
         if (!this.replay) return { ok: false, unavailable: true, message: 'This runtime cannot replay.' };
         if (this.turn !== null) return { ok: false, unavailable: true, message: 'The agent is running a turn.' };
         if (!this.active) return { ok: false, unavailable: true, message: 'The agent is not open on its worker.' };
+        this.replays += 1;
         return { ok: true, value: [...this.history] };
       },
       follow: (handler: Handler<TranscriptEvent>) => this.followers.add(handler),

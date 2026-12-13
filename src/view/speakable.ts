@@ -1,6 +1,8 @@
 // An agent's reply as it streams, made into what is worth saying aloud: no code blocks or tables, no markdown
 // marks, a link by its words and a bare address as "a link". Text is handed on at each word's end, so speech
-// starts before a line is done; a link or inline code still open waits for its close.
+// starts before a line is done; a link or inline code still open waits for its close. A word is held until what
+// follows it shows it has ended, so a stream that stops must say so: end() where the text is over, release() where it
+// has only gone quiet.
 export class Speakable {
   private line = '';
   private sent = 0;
@@ -27,6 +29,15 @@ export class Speakable {
     return out;
   }
 
+  // What is held of a line that ends a sentence as it stands, '' when nothing is held; null in the middle of one.
+  release(): string | null {
+    if (this.fence || this.line === '') return '';
+    if (this.unsaid() || open(this.line) || !endsSentence(clean(this.line, true))) return null;
+    const said = clean(this.line.slice(this.sent), this.sent === 0);
+    this.sent = this.line.length;
+    return said;
+  }
+
   private finishLine(line: string): string {
     if (/^\s*(```|~~~)/.test(line)) {
       this.fence = !this.fence;
@@ -39,9 +50,7 @@ export class Speakable {
   }
 
   private partial(): string {
-    if (this.fence) return '';
-    const start = this.line.trimStart();
-    if (this.sent === 0 && (/^(\||```|~~~)/.test(start) || /^(`{1,2}|~{1,2})$/.test(start))) return '';
+    if (this.fence || this.unsaid()) return '';
     const cut = this.line.search(/\s\S*$/);
     if (cut <= this.sent) return '';
     const before = this.line.slice(0, cut);
@@ -50,6 +59,23 @@ export class Speakable {
     this.sent = cut + 1;
     return said;
   }
+
+  // Whether the line has begun as a table's row or a code block's fence, or may yet be one.
+  private unsaid(): boolean {
+    const start = this.line.trimStart();
+    return this.sent === 0 && (/^(\||```|~~~)/.test(start) || /^(`{1,2}|~{1,2})$/.test(start));
+  }
+}
+
+const ABBREVIATIONS = new Set(['mr', 'mrs', 'ms', 'dr', 'prof', 'st', 'vs', 'etc', 'approx', 'cf']);
+
+// Whether text that may yet go on ends a sentence as it stands. A full stop does only after a plain word: one after a
+// number, an initial, an abbreviation or a part of a name may be in the middle of it.
+function endsSentence(text: string): boolean {
+  const said = text.trimEnd().replace(/["'”’)\]]+$/, '');
+  if (/([!?…。！？]|\.\.)$/.test(said)) return true;
+  const word = /(?:^|[\s"'“‘([—–-])(\p{L}[\p{L}'’]+)\.$/u.exec(said)?.[1];
+  return word !== undefined && !ABBREVIATIONS.has(word.toLowerCase());
 }
 
 function open(text: string): boolean {

@@ -98,6 +98,14 @@ async function open(layout: 'deck' | 'deck-single' | 'deck-touch' | 'compact' | 
   return page;
 }
 
+// What a person speaks to Chat, from its first sound to its settled words.
+const speak = (page: Page, utteranceId: string, text: string) => page.evaluate(`window.speech.hear({ kind: 'speech-started', atMs: 0 }, ${JSON.stringify({ kind: 'final', utteranceId, text, startMs: 0, endMs: 900, words: null })})`);
+const replaysOf = (page: Page, sessionId: string) => page.evaluate<number>(`window.installation.sessionMap.get(${JSON.stringify(sessionId)}).replays`);
+const replayedAfter = (page: Page, sessionId: string, before: number) => eventually(async () => (await replaysOf(page, sessionId)) > before, 'the conversation to load again once the turn ended');
+const promptsDrawn = (page: Page) => page.locator('frontier-transcript [data-part="user"] p').allTextContents();
+// Each prompt a session was sent, its parts' texts.
+const promptsSent = (page: Page, sessionId: string) => page.evaluate<string[][]>(`window.installation.sessionMap.get(${JSON.stringify(sessionId)}).prompts.map((prompt) => typeof prompt === 'string' ? [prompt] : prompt.map((part) => part.text))`);
+
 const tabs = (page: Page) => page.evaluate<Tab[]>('window.deck.tabs()');
 const openedIn = (page: Page) => page.evaluate<Opened[]>('window.deck.opened');
 const chatInstanceValues = (page: Page) => page.evaluate<Record<string, unknown>>("window.deck.instances.find((instance) => instance.panelId === 'chat').values");
@@ -694,7 +702,7 @@ test('in a chat with no workspace, a file the agent named opens on a File tab th
   await page.close();
 });
 
-test('real-time talk: the toggle beside Attach listens, sends what is said once it settles, speaks the reply without its code, and speaking over it cancels the turn and sends the new words', {}, async () => {
+test('real-time talk: the toggle beside Attach listens, sends what is said once it settles, speaks the reply without its code to its last word though the agent writes no more, and speaking over it cancels the turn and sends the new words', {}, async () => {
   const page = await open('deck');
   await startChat(page, 'Fix the flaky login test');
   const toggle = page.getByRole('button', { name: 'Talk in real time' });
@@ -715,6 +723,8 @@ test('real-time talk: the toggle beside Attach listens, sends what is said once 
 
   await page.evaluate("window.stream('The suite passed. Here is the run:\\n```\\nnpm test\\n```\\nAll **green**.')");
   await eventually(async () => (await page.evaluate<number>('window.speech.utterances.length')) === 1, 'the reply to be spoken');
+  const reply = 'The suite passed. Here is the run:\nAll green. ';
+  await eventually(async () => (await page.evaluate<string[]>('window.speech.utterances[0].flushed')).includes(reply), 'the last sentence to be spoken while the turn still runs');
   await page.evaluate("window.speech.utterance(0, { kind: 'started' })");
   await page.locator('.realtime-status', { hasText: 'Speaking; talk to interrupt' }).waitFor();
   await shot(page, 'realtime-speaking');
@@ -725,7 +735,23 @@ test('real-time talk: the toggle beside Attach listens, sends what is said once 
   await page.locator('[data-part="user"]', { hasText: 'Stop, commit it instead.' }).waitFor();
   assert.equal(await page.evaluate<number>("window.installation.sessionMap.get('session-1').canceled.length"), 1, 'the turn the person spoke over is cancelled');
   assert.equal(await page.evaluate<boolean>('window.speech.utterances[0].cancelled'), true);
-  assert.equal(await page.evaluate<string>("window.speech.utterances[0].written.join('')"), 'The suite passed. Here is the run:\nAll ', 'the reply is spoken word by word without its code block, and nothing after the person spoke over it');
+  assert.equal(await page.evaluate<string>("window.speech.utterances[0].written.join('')"), reply, 'the reply is spoken word by word without its code block, and nothing after the person spoke over it');
+
+  const [typed, first, second] = await promptsSent(page, 'session-1');
+  assert.deepEqual(typed, ['Fix the flaky login test'], 'a typed prompt tells the agent nothing of real time');
+  assert.equal(first![0], 'Now run the whole suite.');
+  assert.match(first![1]!, /^<system-reminder>\nReal-time voice turn:[^]*\n1\. Reply at once\.[^]*<\/system-reminder>$/, 'the first spoken turn carries the rules');
+  assert.equal(second![0], 'Stop, commit it instead.');
+  assert.match(second![1]!, /^<system-reminder>\nReal-time voice turn: [^\n]*\n<\/system-reminder>$/, 'a later one carries the marker alone');
+  const given = ['Fix the flaky login test', 'Now run the whole suite.', 'Stop, commit it instead.'];
+  assert.deepEqual(await promptsDrawn(page), given, 'live, each prompt is drawn as the person gave it');
+  const before = await replaysOf(page, 'session-1');
+  await page.evaluate("window.stream('Committed.')");
+  await page.evaluate('window.finish()');
+  await replayedAfter(page, 'session-1', before);
+  await page.evaluate('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+  assert.deepEqual(await promptsDrawn(page), given, 'and so it is once the conversation is loaded again');
+  assert.equal(((await page.locator('frontier-transcript').textContent()) ?? '').includes('system-reminder'), false);
 
   await stopTalking.click();
   await toggle.waitFor();
@@ -743,5 +769,55 @@ test('real-time talk with no transcriber placed says why, and the toggle stays o
   assert.equal(await page.getByRole('button', { name: 'Talk in real time' }).getAttribute('aria-pressed'), 'false');
   await shot(page, 'realtime-unavailable');
   await page.evaluate('window.speech.liveAnswer = null');
+  await page.close();
+});
+
+test('a public session no chat runs is told of real time too: the rules with the first turn spoken to it here, the marker with the next', {}, async () => {
+  const page = await open('deck', undefined, "window.installation.context({}).sessions.create({ runtimeId: 'github.com/frontierengineer/application-claude-code', workerId: 'w1' })", false);
+  await page.locator('.list-pane').getByRole('button', { name: /Claude Code/ }).click();
+  await page.getByRole('button', { name: 'Talk in real time' }).click();
+  await page.locator('.realtime-status', { hasText: 'Listening' }).waitFor();
+  await speak(page, 'u1', 'What are you doing?');
+  await page.locator('[data-part="user"]', { hasText: 'What are you doing?' }).waitFor();
+  await page.evaluate("window.stream('Nothing yet.')");
+  await page.evaluate('window.finish()');
+  await speak(page, 'u2', 'Then start.');
+  await page.locator('[data-part="user"]', { hasText: 'Then start.' }).waitFor();
+  const sent = await promptsSent(page, 'session-1');
+  assert.deepEqual(sent.map((prompt) => [prompt[0], prompt[1]!.includes('1. Reply at once.')]), [['What are you doing?', true], ['Then start.', false]]);
+  assert.deepEqual(await promptsDrawn(page), ['What are you doing?', 'Then start.']);
+  await page.close();
+});
+
+test('the context used is drawn once the agent reports one, kept through a turn it reports as zero and through each reload, and lowered by a real report', {}, async () => {
+  const page = await open('deck');
+  // Every usage line drawn from here on, however briefly.
+  await page.evaluate("window.lines = []; new MutationObserver(() => { for (const line of document.querySelectorAll('[data-part=\"usage\"]')) if (window.lines.at(-1) !== line.textContent) window.lines.push(line.textContent); }).observe(document.body, { childList: true, subtree: true, characterData: true })");
+  const usage = page.locator('[data-part="usage"]');
+  const turn = async (prompt: string, contextUsed: number) => {
+    const before = await replaysOf(page, 'session-1').catch(() => 0);
+    if (prompt !== '') {
+      await page.getByLabel('Prompt', { exact: true }).fill(prompt);
+      await page.getByLabel('Prompt', { exact: true }).press('Enter');
+    }
+    await page.locator('.composer .status', { hasText: 'Running' }).waitFor();
+    await page.evaluate("window.stream('Done.')");
+    await page.evaluate(`window.finish(${contextUsed})`);
+    await replayedAfter(page, 'session-1', before);
+    await page.evaluate('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+  };
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  await page.getByLabel('Prompt', { exact: true }).fill('Fix the flaky login test');
+  await page.getByLabel('Prompt', { exact: true }).press('Enter');
+  await turn('', 0);
+  assert.equal(await usage.count(), 0, 'no context is known yet, so none is drawn');
+  await turn('Go on', 48_000);
+  assert.equal(await usage.textContent(), 'Context 48k of 200k tokens · 0.02 USD', 'the conversation loaded again keeps what the turn reported');
+  await turn('And on', 0);
+  assert.equal(await usage.textContent(), 'Context 48k of 200k tokens · 0.03 USD', 'a turn reported as zero changes the cost alone');
+  await shot(page, 'deck-context-kept');
+  await turn('Once more', 9_000);
+  assert.equal(await usage.textContent(), 'Context 9k of 200k tokens · 0.04 USD', 'a compacted conversation shows its smaller context');
+  assert.deepEqual(await page.evaluate<string[]>('window.lines'), ['Context 48k of 200k tokens · 0.02 USD', 'Context 48k of 200k tokens · 0.03 USD', 'Context 9k of 200k tokens · 0.04 USD'], 'and no other line was ever drawn');
   await page.close();
 });

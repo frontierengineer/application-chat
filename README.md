@@ -73,7 +73,11 @@ named Chat, which starts empty.
   bubble at the end of the line, the agent's words as Markdown with its code
   coloured, its thoughts, each tool call as a card of its kind (an edit's diff,
   a command and its output, a read, a search), the plan, and the mode, commands
-  and context used in a bar under it. The composer shows whether the turn is
+  and context used in a bar under it. The context drawn is the last real
+  one the agent reported: none until it reports one, and a smaller one, as after
+  a compaction, takes its place. A context of zero is no report, as OpenCode
+  gives it for a turn that was cancelled, that failed or whose provider counted
+  no tokens, so it changes the cost alone. The composer shows whether the turn is
   waiting or running, and for how long. The prompt a chat starts with shows at
   once, and the whole conversation loads again from the agent when a turn ends.
 - **The next prompt** can be sent while a turn runs. It waits, and a newer one
@@ -95,6 +99,14 @@ named Chat, which starts empty.
 - **Other sessions**, such as an agent's sub-agents, are listed too, to watch
   and prompt.
 
+When a turn ends while no view shows its chat, Chat raises a notification:
+the agent waits on you. A chat starts its agent in the background, so a slow
+launch shows as Starting, and one that does not start says why.
+
+Chat's sessions are public, so the Sessions view, agents and other
+Applications see them. Everything Chat keeps is in its store under `chats/`,
+the same on every surface.
+
 ### Talking in real time
 
 The microphone button beside Attach turns a chat into a spoken one. Chat
@@ -107,9 +119,21 @@ them.
   transcriber settles a phrase, after the pause its settings ask for, and a
   quarter second passes with no new speech, it goes as the next prompt. Noise
   the transcriber marks, such as `[BLANK_AUDIO]`, is never sent.
+- The agent is told of it. Each spoken turn carries a short mark that the
+  person said it aloud and the reply is read aloud, and the first one of a
+  conversation also the rules: answer at once with a short sentence, before
+  thinking or using a tool, then do the work, then give the answer; write only
+  words and normal punctuation, with every number, date, symbol and path
+  spelled out as it is read, and put what is long or visual in a file. A typed
+  turn carries nothing, so leaving real time needs no word. See
+  [What the agent is told](#what-the-agent-is-told).
 - Each turn's reply is spoken as it streams, word by word, as one
   interruptible utterance: code blocks, tables and markdown marks are not
   said, a link is said by its words. Thoughts and tool calls are not spoken.
+- What the agent has said is spoken to its last word as soon as it goes on to
+  think, use a tool or ask, or ends its turn. Agents do not say that their words
+  are over before that, so where it goes quiet for 0.7 seconds at the end of a
+  sentence, that sentence is spoken then. A quiet inside a sentence waits.
 - Speaking over the reply pauses it at once. If the transcriber hears words,
   the rest of the reply is dropped, the agent's turn is cancelled, and what
   the person said goes as the next prompt. A cough lets it play on.
@@ -117,13 +141,24 @@ them.
   the composer in the platform's words; typing works throughout. Pressing the
   button again lets go of the microphone and stops the reply.
 
-When a turn ends while no view shows its chat, Chat raises a notification:
-the agent waits on you. A chat starts its agent in the background, so a slow
-launch shows as Starting, and one that does not start says why.
+#### What the agent is told
 
-Chat's sessions are public, so the Sessions view, agents and other
-Applications see them. Everything Chat keeps is in its store under `chats/`,
-the same on every surface.
+The Application Interface gives a prompt no system or developer message, and a
+part of it no audience. So the mark and the rules go as a text part of their
+own after the person's words, in a `<system-reminder>` block, the form agents
+know as their harness speaking and not the person. Chat leaves the block out of
+every prompt it draws, live and when the conversation is loaded again; another
+view of the same session shows the prompt as the agent was given it.
+
+The chat's record keeps in which of the agent's conversations the rules were
+sent, so a reload, another surface, a release and a restart do not send them
+again. They go again with the next spoken turn when the agent began another
+conversation, when a prompt was `/compact`, `/clear`, `/new` or `/reset`, and
+when the context the agent reports falls to less than half the most it has
+held, as when it compacts by itself. Another model in the same conversation is
+given the rules with the rest of it. Rules in a queued turn count once the agent
+begins it. A public session no chat runs has no record, so each view sends it
+the rules once, and again after such a command.
 
 ## Its methods, actions and option source
 
@@ -133,7 +168,7 @@ Agents and other Applications call them too.
 | Method | What it does |
 | --- | --- |
 | `create-chat` | Starts a chat on a runtime and worker, optionally in a workspace and on an id the caller chose, and sends its first prompt. |
-| `prompt-chat` | Sends a prompt, resuming a released chat first. |
+| `prompt-chat` | Sends a prompt, resuming a released chat first; `spoken` says the person said it in real time. |
 | `resume-chat` | Starts a released chat again on a fresh session. |
 | `release-chat` | Stops a chat's agent and frees its slot, keeping the conversation. |
 | `remove-chat` | Releases a chat and removes it from Chat. |
@@ -152,10 +187,12 @@ source lists the chats for their inputs.
 | `surface.ts`, `src/actions.ts` | The surface registration and its actions. |
 | `src/link.ts` | How a chat, and a file the agent named, is opened in a target of the deck, on which key, values and title, and how Chats learns what the Chat panels show. |
 | `src/view/` | The panels: the list, the new chat form, the conversation and the composer, and a file the agent named. |
+| `src/spoken.ts` | What the agent is told of a turn spoken in real time, and leaving it out of the prompts drawn. |
+| `src/view/usage.ts` | The context and cost the agent last truly reported. |
 | `src/view/realtime.ts`, `src/view/speakable.ts` | Talking in real time: listening, settling and sending what was said, speaking the reply, and what of it is said aloud. |
 | `src/shared.ts` | The chat record and the methods' input and output. |
 | `translations.json` | Every word a person reads, by token. |
-| `test/` | Unit tests of the methods and the prompt's attachments, and browser tests of the views. |
+| `test/` | Unit tests of the methods, the prompt and real-time talk, and browser tests of the views. `test/streams.json` holds turns as OpenCode and Claude Code really stream and replay them. |
 
 The views are plain semantic HTML and the Design System's `frontier-*`
 elements: the open chat is a stack of a header row, a `frontier-scroll`

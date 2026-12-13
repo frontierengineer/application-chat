@@ -25,6 +25,10 @@ export interface ChatRecord {
   starting?: { since: number; prompt: ChatPrompt | null } | null;
   // Why the agent last failed to start, in the runtime's or Frontier's words; null when it started.
   startFailure?: string | null;
+  // Where the agent was sent the rules for real time: its own id for the conversation, and the most context it has
+  // reported since, as a fall well below that is a compaction, which may have lost them. null or absent when the next
+  // spoken turn is to carry them.
+  spokenRules?: { agentSessionId: string; contextUsed: number } | null;
 }
 
 export type ChatPrompt = string | readonly PromptContentPart[];
@@ -64,6 +68,8 @@ export type CreateChatOutput = {
 export interface PromptChatInput {
   chatId: string;
   prompt: ChatPrompt;
+  // true when the person said it in real time, so the agent is told its reply is read aloud.
+  spoken?: boolean;
 }
 
 export type PromptChatOutput = {

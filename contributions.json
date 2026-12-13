@@ -127,7 +127,7 @@
       {
         "id": "prompt-chat",
         "title": "Prompt chat",
-        "description": "Sends a prompt to a chat's agent. A released chat, or one whose session ended, is resumed first on a fresh session that continues the same conversation. A prompt sent while a turn runs is queued, the latest replacing any earlier queued one. Input: chatId (string), prompt (a string or prompt content parts), wait (boolean, default true): false answers at once when the chat must start again, with sessionId and turnId null, and sends the prompt once its agent runs. Answers { sessionId, turnId, queued }."
+        "description": "Sends a prompt to a chat's agent. A released chat, or one whose session ended, is resumed first on a fresh session that continues the same conversation. A prompt sent while a turn runs is queued, the latest replacing any earlier queued one. Input: chatId (string), prompt (a string or prompt content parts), spoken (boolean, default false): true when the person said it in real time, so its agent is told that its reply is read aloud, with the rules for that on the first such turn of its conversation; wait (boolean, default true): false answers at once when the chat must start again, with sessionId and turnId null, and sends the prompt once its agent runs. Answers { sessionId, turnId, queued }."
       },
       {
         "id": "resume-chat",

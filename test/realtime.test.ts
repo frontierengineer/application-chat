@@ -1,12 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import type { LiveTranscriptionEvent, Result, TranscriptEvent, UtteranceEvent } from '../../application';
 import { Realtime, type RealtimeState } from '../src/view/realtime.ts';
 
 const ok = { ok: true as const, value: undefined };
 const tick = (ms = 0): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
 
-interface Spoken { written: string[]; ended: boolean; cancelled: boolean; hear: (event: UtteranceEvent) => void }
+// flushed is all that had been written each time the synthesizer was told to speak what it holds.
+interface Spoken { written: string[]; flushed: string[]; ended: boolean; cancelled: boolean; hear: (event: UtteranceEvent) => void }
 
 class Fakes {
   heard: ((event: LiveTranscriptionEvent) => void) | null = null;
@@ -34,11 +36,11 @@ class Fakes {
         voices: async () => ({ ok: true, value: [] }),
         speak: async (_options, handler) => {
           if (this.speakAnswer) return this.speakAnswer as never;
-          const spoken: Spoken = { written: [], ended: false, cancelled: false, hear: handler };
+          const spoken: Spoken = { written: [], flushed: [], ended: false, cancelled: false, hear: handler };
           this.utterances.push(spoken);
           return { ok: true, value: {
             write: async (text: string) => { spoken.written.push(text); return ok; },
-            flush: async () => ok,
+            flush: async () => { spoken.flushed.push(spoken.written.join('')); return ok; },
             end: async () => { spoken.ended = true; return ok; },
             cancel: () => { spoken.cancelled = true; },
           } };
@@ -46,7 +48,7 @@ class Fakes {
       },
       send: async (text) => { this.sent.push(text); return this.sendAnswer; },
       changed: (state) => { this.states.push(state); },
-    }, 5);
+    }, 5, 30);
   }
 
   get phase(): string {
@@ -165,4 +167,104 @@ test('a prompt the agent refuses is said and listening goes on', async () => {
   fakes.say({ kind: 'speech-started', atMs: 0 }, final('Hello.'));
   await tick(20);
   assert.deepEqual([fakes.phase, fakes.realtime.state().problem], ['listening', 'The agent is not running.']);
+});
+
+// Turns as OpenCode 1.19.6 and the Claude Agent adapter 0.108.0 streamed them, against a model server that answers the
+// same words, each event with the milliseconds from its prompt, as the platform translates them for an Application.
+type Stream = readonly (readonly [number, TranscriptEvent])[];
+const streams = JSON.parse(readFileSync(new URL('./streams.json', import.meta.url), 'utf8')) as Record<'opencode' | 'claude-code', Record<'tool' | 'cancelled', Stream>>;
+
+for (const runtime of ['opencode', 'claude-code'] as const) {
+  test(`${runtime}: what is said before a tool runs is spoken whole when the tool is called, and the answer after it when the turn ends`, async () => {
+    const fakes = new Fakes();
+    await fakes.realtime.start();
+    fakes.agent(turnStart('hi'));
+    const events = streams[runtime].tool.map(([, event]) => event);
+    const call = events.findIndex((event) => event.type === 'tool_call');
+    const over = events.findIndex((event) => event.type === 'text' && !event.partial);
+    fakes.agent(...events.slice(0, over));
+    await tick();
+    const spoken = fakes.utterances[0]!;
+    assert.equal(spoken.written.join(''), 'Sure. I will read it ', 'the last word is held while it may go on');
+    assert.deepEqual(spoken.flushed, [], 'nothing is flushed while the text streams');
+    fakes.agent(...events.slice(over, call + 1));
+    await tick();
+    assert.deepEqual(spoken.flushed, ['Sure. I will read it now.\n']);
+    fakes.agent(...events.slice(call + 1));
+    await tick();
+    assert.equal(spoken.written.join(''), 'Sure. I will read it now.\nIt says hello. That is all.\n');
+    assert.equal(spoken.flushed.at(-1), 'Sure. I will read it now.\nIt says hello. That is all.\n');
+    assert.deepEqual([spoken.flushed.length, spoken.ended, fakes.utterances.length], [2, true, 1]);
+  });
+
+  test(`${runtime}: an agent that goes quiet after its words, saying nothing of their end, has them spoken after a short quiet`, async () => {
+    const fakes = new Fakes();
+    await fakes.realtime.start();
+    fakes.agent(turnStart('hi'));
+    const events = streams[runtime].tool.map(([, event]) => event);
+    const over = events.findIndex((event) => event.type === 'text' && !event.partial);
+    fakes.agent(...events.slice(0, over));
+    await tick(60);
+    const spoken = fakes.utterances[0]!;
+    assert.deepEqual(spoken.flushed, ['Sure. I will read it now. ']);
+    fakes.agent(...events.slice(over));
+    await tick();
+    assert.equal(spoken.written.join(''), 'Sure. I will read it now. It says hello. That is all.\n', 'what was spoken is not said again');
+    assert.equal(spoken.flushed.length, 2);
+  });
+}
+
+test('whatever the agent goes on to has the words before it spoken, but not a report of its usage or mode, which may come in mid-sentence', async () => {
+  const usage = { contextUsed: 10, contextWindow: 100, costAmount: null, costCurrency: null };
+  const after: [TranscriptEvent, boolean][] = [
+    [{ type: 'thinking', id: 'k', delta: 'Hm', partial: true, text: null, timestamp: null }, true],
+    [{ type: 'tool_call', callId: 'c', name: 'AskUserQuestion', input: {}, partial: true, toolKind: 'other', status: 'pending', locations: [], content: [], timestamp: null }, true],
+    [{ type: 'plan', entries: [], timestamp: null }, true],
+    [{ type: 'error', code: 'x', message: 'Lost.', recoverable: true, timestamp: null }, true],
+    [text('b', 'Next '), true],
+    [{ type: 'usage', usage, timestamp: null }, false],
+    [{ type: 'mode', modeId: 'plan', timestamp: null }, false],
+  ];
+  for (const [event, spokenNow] of after) {
+    const fakes = new Fakes();
+    await fakes.realtime.start();
+    fakes.agent(turnStart('hi'), text('a', 'Here is what I'), event);
+    await tick();
+    assert.deepEqual(fakes.utterances[0]!.flushed[0], spokenNow ? 'Here is what I.\n' : undefined, event.type);
+    fakes.realtime.stop();
+  }
+});
+
+test('a quiet in the middle of a word or a sentence speaks nothing early, and the sentence is spoken once it is whole', async () => {
+  const fakes = new Fakes();
+  await fakes.realtime.start();
+  fakes.agent(turnStart('hi'), text('a', 'It is on version 3.'));
+  await tick(60);
+  const spoken = fakes.utterances[0]!;
+  assert.deepEqual([spoken.written.join(''), spoken.flushed], ['It is on version ', []]);
+  fakes.agent(text('a', '5 of the'));
+  await tick(60);
+  assert.deepEqual([spoken.written.join(''), spoken.flushed], ['It is on version 3.5 of ', []]);
+  fakes.agent(text('a', ' build.'));
+  await tick(60);
+  assert.deepEqual(spoken.flushed, ['It is on version 3.5 of the build. ']);
+  fakes.agent(text('a', ' Shall I go on?'));
+  await tick(60);
+  assert.equal(spoken.flushed.at(-1), 'It is on version 3.5 of the build.  Shall I go on? ');
+  await tick(60);
+  assert.equal(spoken.flushed.length, 2, 'a longer quiet flushes nothing more');
+});
+
+test('a reply spoken over or stopped is told nothing more, though a quiet was waited for', async () => {
+  for (const silence of [
+    (fakes: Fakes) => fakes.say({ kind: 'speech-started', atMs: 0 }, final('Stop.'), { kind: 'turn-ended', atMs: 900 }),
+    (fakes: Fakes) => fakes.realtime.stop(),
+  ]) {
+    const fakes = new Fakes();
+    await fakes.realtime.start();
+    fakes.agent(turnStart('hi'), text('a', 'All of it is done.'));
+    silence(fakes);
+    await tick(60);
+    assert.deepEqual(fakes.utterances.map((spoken) => [spoken.written, spoken.flushed]), [[[], []]]);
+  }
 });

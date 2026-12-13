@@ -29,11 +29,12 @@ function live(): { session: FakeSession; turnId: string } | undefined {
 }
 
 // The Surface's microphone and speaker as Chat sees them: a person speaking is `hear`, each utterance opened is
-// kept with what was written to it, and `voice` answers what speaking or listening opens with.
+// kept with what was written to it and all it had been written at each flush, and `liveAnswer` is what listening
+// answers when it cannot.
 type Heard = (event: unknown) => void;
 const speech = {
   listening: [] as { handler: Heard; cancelled: boolean }[],
-  utterances: [] as { written: string[]; ended: boolean; cancelled: boolean; handler: Heard }[],
+  utterances: [] as { written: string[]; flushed: string[]; ended: boolean; cancelled: boolean; handler: Heard }[],
   liveAnswer: null as unknown,
   hear: (...events: unknown[]) => { const live = speech.listening.at(-1); if (live && !live.cancelled) for (const event of events) live.handler(event); },
   utterance: (index: number, event: unknown) => speech.utterances[index]?.handler(event),
@@ -50,11 +51,11 @@ const speechContext = {
   speechSynthesis: {
     voices: async () => ({ ok: true, value: [] }),
     speak: async (_options: unknown, handler: Heard) => {
-      const spoken = { written: [] as string[], ended: false, cancelled: false, handler };
+      const spoken = { written: [] as string[], flushed: [] as string[], ended: false, cancelled: false, handler };
       speech.utterances.push(spoken);
       return { ok: true, value: {
         write: async (text: string) => { spoken.written.push(text); return { ok: true, value: undefined }; },
-        flush: async () => ({ ok: true, value: undefined }),
+        flush: async () => { spoken.flushed.push(spoken.written.join('')); return { ok: true, value: undefined }; },
         end: async () => { spoken.ended = true; return { ok: true, value: undefined }; },
         cancel: () => { spoken.cancelled = true; },
       } };
@@ -272,13 +273,14 @@ Object.assign(window, {
     turn.session.emit({ type: 'text', id: `${turn.turnId}-answer`, delta: text.slice(20), partial: true, text: null, timestamp: installation.now() });
     return true;
   },
-  finish: () => {
+  // Ends the turn, reporting the context used, a figure of its own when none is given.
+  finish: (contextUsed?: number) => {
     const turn = live();
     if (!turn) return false;
     pending.shift();
     const answer = turn.session.history.filter((event) => event.type === 'text' && event.id === `${turn.turnId}-answer`).map((event) => (event.type === 'text' ? event.delta : '')).join('');
     turn.session.emit({ type: 'text', id: `${turn.turnId}-answer`, delta: '', partial: false, text: answer, timestamp: installation.now() });
-    turn.session.finish(turn.turnId);
+    turn.session.finish(turn.turnId, 'end_turn', contextUsed);
     return true;
   },
 });

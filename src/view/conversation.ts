@@ -12,12 +12,14 @@ import type {
   TurnFinishedEvent,
 } from '../../../application';
 import { type ChatPrompt, type ChatRecord, promptText } from '../shared.ts';
+import { withoutSpoken } from '../spoken.ts';
 import { type Attachment, buildPrompt } from './attachments.ts';
 import { stateBadge, stateOf } from './app.ts';
 import { ds, h, icon, info, say } from './dom.ts';
 import type { ViewEnvironment } from './environment.ts';
 import { bytes, clock } from './format.ts';
 import { Realtime, type RealtimeState } from './realtime.ts';
+import { KnownUsage } from './usage.ts';
 
 // The Design System's frontier-transcript, as this view holds it: it draws every event it is fed.
 interface TranscriptElement extends HTMLElement {
@@ -50,7 +52,8 @@ export interface ChatHandle {
   meta(): string;
   session(): Session | null;
   models(): { label: string; versions: AvailableModelVersion[] }[];
-  prompt(prompt: ChatPrompt): Promise<Result<{ turnId: string | null; queued: boolean }>>;
+  // spoken when the person said it in real time, so the agent is told its reply is read aloud.
+  prompt(prompt: ChatPrompt, spoken: boolean): Promise<Result<{ turnId: string | null; queued: boolean }>>;
   release(): Promise<Result>;
   resume: (() => Promise<Result>) | null;
   rename: ((title: string) => Promise<Result>) | null;
@@ -120,6 +123,9 @@ export class Conversation {
   // The prompt a chat was started with, drawn as its turn until the agent's own transcript holds it.
   private shownPrompt: string | null = null;
   private fed = false;
+  private readonly usage = new KnownUsage();
+  // The agent's own id for the conversation the usage is of.
+  private usageOf: string | null = null;
   private lastEventAt = 0;
   private stuck = true;
   private readonly jump = h('button', { type: 'button', class: 'jump', 'data-size': 'small', hidden: true });
@@ -305,6 +311,10 @@ export class Conversation {
     this.lastFinished = null;
     this.queued = null;
     if (!session) return;
+    // A chat resumed on another session goes on with the same conversation, so what it was known to use still holds.
+    const conversation = session.agentSessionId();
+    if (conversation !== null && this.usageOf !== null && conversation !== this.usageOf) this.usage.forget();
+    this.usageOf = conversation ?? this.usageOf;
     this.subscriptions.push(session.transcript.follow((event) => this.onEvent(event)));
     this.subscriptions.push(session.watchTurns((event) => this.onTurn(event)));
     void this.loadHistory(session);
@@ -318,7 +328,7 @@ export class Conversation {
       this.replayUnavailable = false;
       this.replayDoubted = false;
       this.historyProblem = null;
-      this.transcript.replay(history.value);
+      this.transcript.replay(this.usage.history(history.value.flatMap((event) => withoutSpoken(event) ?? [])));
       this.fed = history.value.length > 0;
       this.drawPending();
     } else if (history.unavailable && (turnRunning || session.currentTurn() !== null || !session.isActive() || !this.replayDoubted || Date.now() - this.lastEventAt < 10_000)) {
@@ -351,12 +361,14 @@ export class Conversation {
   private onEvent(event: TranscriptEvent): void {
     // Events streaming in mean a turn runs, even one this view has not heard start, so no replay now is no proof.
     this.lastEventAt = Date.now();
+    const typed = withoutSpoken(event);
+    const drawn = typed === null ? null : this.usage.event(typed);
     // The prompt drawn while the chat started is this turn: the agent's own turn_start is not drawn twice.
-    if (event.type === 'turn_start' && this.shownPrompt !== null && event.userPrompt.trim() === this.shownPrompt.trim()) {
+    if (drawn?.type === 'turn_start' && this.shownPrompt !== null && drawn.userPrompt.trim() === this.shownPrompt.trim()) {
       this.shownPrompt = null;
       this.host.settled(this.handle.key);
-    } else {
-      this.transcript.apply(event);
+    } else if (drawn !== null) {
+      this.transcript.apply(drawn);
       this.fed = true;
     }
     this.realtime.agent(event);
@@ -623,7 +635,7 @@ export class Conversation {
     this.sending = true;
     this.problem.textContent = '';
     this.drawComposer();
-    const answer = await this.handle.prompt(built.prompt);
+    const answer = await this.handle.prompt(built.prompt, false);
     this.sending = false;
     if (answer.ok) {
       if (answer.value.queued && answer.value.turnId !== null) this.queued = { turnId: answer.value.turnId, text };
@@ -651,7 +663,7 @@ export class Conversation {
       const turn = session.currentTurn();
       if (turn !== null) await session.cancel(turn.turnId);
     }
-    const answer = await this.handle.prompt(text);
+    const answer = await this.handle.prompt(text, true);
     if (answer.ok && answer.value.queued && answer.value.turnId !== null) this.queued = { turnId: answer.value.turnId, text };
     if (answer.ok) this.scrollToEnd();
     this.drawComposer();

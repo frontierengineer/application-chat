@@ -9,6 +9,7 @@ import type {
 } from '../../../application';
 import { type Target, fieldsOf, fieldsOfNew, inTarget, onChatShown, openFile, openInChat, requestFor, requestForNew } from '../link.ts';
 import { type ChatPrompt, type ChatRecord, type PromptChatOutput, SEEN_MILLISECONDS, applicationId, chatKey, newId, seenKey } from '../shared.ts';
+import { losesRules, spokenPrompt } from '../spoken.ts';
 import { failure, text } from '../text.ts';
 import { type ChatHandle, Conversation, type ConversationHost, type Width } from './conversation.ts';
 import { ds, h, icon, info, style } from './dom.ts';
@@ -41,6 +42,8 @@ export class ChatApp {
   private readonly sidebar: HTMLElement;
   private readonly root: HTMLElement;
   private readonly pending = new Map<string, string>();
+  // The conversations of sessions no chat runs that this view sent the rules for real time; a chat's record keeps its own.
+  private readonly rulesSent = new Set<string>();
   private runtimesAsked = 0;
   private drafts: Record<string, string>;
   private draftTimer = 0;
@@ -445,8 +448,8 @@ export class ChatApp {
         meta: () => [this.t('conversation.on_worker', { runtime: this.runtimeTitle(chat.runtimeId), worker: this.workerTitle(chat.workerId) }), chat.workspace?.title ?? this.t('conversation.no_workspace')].join(' · '),
         session,
         models: () => this.runtimes.find((runtime) => runtime.id === chat.runtimeId)?.on(chat.workerId)?.models ?? [],
-        prompt: async (prompt: ChatPrompt) => {
-          const answer = await this.call<PromptChatOutput>('prompt-chat', { chatId: chat.id, prompt: prompt as unknown, wait: false });
+        prompt: async (prompt: ChatPrompt, spoken: boolean) => {
+          const answer = await this.call<PromptChatOutput>('prompt-chat', { chatId: chat.id, prompt: prompt as unknown, spoken, wait: false });
           if (answer.ok && answer.value.sessionId !== null && !this.sessions.has(answer.value.sessionId)) await this.reloadSession(answer.value.sessionId, 'added');
           return answer;
         },
@@ -487,10 +490,16 @@ export class ChatApp {
         meta: () => this.t('conversation.on_worker', { runtime: this.runtimeTitle(first.runtimeId), worker: this.workerTitle(first.workerId) }),
         session,
         models: () => this.runtimes.find((runtime) => runtime.id === first.runtimeId)?.on(first.workerId)?.models ?? [],
-        prompt: async (prompt: ChatPrompt) => {
+        prompt: async (prompt: ChatPrompt, spoken: boolean) => {
           const live = session();
           if (!live) return failure(this.t('app.session_gone'), false);
-          return live.prompt({ prompt });
+          const conversation = live.agentSessionId() ?? live.id;
+          const rules = spoken && !this.rulesSent.has(conversation);
+          const sent = await live.prompt({ prompt: spoken ? spokenPrompt(prompt, rules) : prompt });
+          // A queued turn may never reach the agent, so the rules in it are not counted on.
+          if (sent.ok && rules && !sent.value.queued) this.rulesSent.add(conversation);
+          if (sent.ok && losesRules(prompt)) this.rulesSent.delete(conversation);
+          return sent;
         },
         release: async () => {
           const confirmed = await this.conversationHost().confirm(this.t('conversation.release_session_title'), this.t('conversation.release_session_message'), this.t('conversation.release'));

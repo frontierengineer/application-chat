@@ -28,6 +28,10 @@ export interface RealtimeHost {
 // for the person's pause, so this only lets a phrase cut in two join up.
 export const SETTLE_MS = 250;
 
+// How long the agent's text must stand still, at the end of a sentence, before what is held of it is spoken though
+// nothing says the text is over. Agents stream a word every 20 to 150 ms.
+export const QUIET_MS = 700;
+
 // A chat spoken in both directions. Each settled phrase the person says is sent as a prompt; each turn's reply
 // is spoken as it streams. Speaking over the reply pauses it at once, as the platform does, and once the person's
 // words settle the agent's turn is cancelled and they are sent: what was left of the reply is never spoken.
@@ -45,10 +49,12 @@ export class Realtime {
 
   private readonly host: RealtimeHost;
   private readonly settleMs: number;
+  private readonly quietMs: number;
 
-  constructor(host: RealtimeHost, settleMs = SETTLE_MS) {
+  constructor(host: RealtimeHost, settleMs = SETTLE_MS, quietMs = QUIET_MS) {
     this.host = host;
     this.settleMs = settleMs;
+    this.quietMs = quietMs;
   }
 
   get on(): boolean {
@@ -95,12 +101,14 @@ export class Realtime {
     this.set('off');
   }
 
-  // What the agent's transcript streams: a turn's text is spoken, from its start to its done.
+  // What the agent's transcript streams: a turn's text is spoken, from its start to its done. Agents do not say when a
+  // text is over, only go on to something else, and its last event comes with that; so anything that is not more of the
+  // text ends it, but the usage and the mode, which may be told in the middle of a sentence.
   agent(event: TranscriptEvent): void {
     if (!this.on) return;
     if (event.type === 'turn_start') {
       this.turn?.silence();
-      this.turn = new SpokenTurn(this.host, (event) => this.uttered(event));
+      this.turn = new SpokenTurn(this.host, this.quietMs, (event) => this.uttered(event));
       this.replyExpected = false;
       if (!this.speaking) this.set('waiting');
     } else if (event.type === 'text' && this.turn !== null) {
@@ -109,6 +117,8 @@ export class Realtime {
       const turn = this.turn;
       turn.end();
       if (!turn.opened && !this.speaking && !this.replyExpected) this.set('listening');
+    } else if (event.type !== 'usage' && event.type !== 'mode') {
+      this.turn?.finishText();
     }
   }
 
@@ -206,7 +216,8 @@ export class Realtime {
 }
 
 // One turn's reply, spoken as one interruptible utterance opened at its first words. Writes go in order without
-// waiting on each other; once silenced, nothing more of it is said.
+// waiting on each other; once silenced, nothing more of it is said. The synthesizer holds a sentence until it is whole,
+// so it is told to speak what it holds each time the agent's text ends or stands still at a sentence's end.
 class SpokenTurn {
   private readonly speakable = new Speakable();
   private readonly seen = new Map<string, number>();
@@ -214,14 +225,19 @@ class SpokenTurn {
   private utterance: Promise<Utterance | null> | null = null;
   private silenced = false;
   private refused = false;
+  // Whether anything was written since the synthesizer was last told to speak what it holds.
+  private unflushed = false;
+  private quietTimer: ReturnType<typeof setTimeout> | undefined = undefined;
   ended = false;
   playing = false;
 
   private readonly host: RealtimeHost;
+  private readonly quietMs: number;
   private readonly heard: (event: UtteranceEvent) => void;
 
-  constructor(host: RealtimeHost, heard: (event: UtteranceEvent) => void) {
+  constructor(host: RealtimeHost, quietMs: number, heard: (event: UtteranceEvent) => void) {
     this.host = host;
+    this.quietMs = quietMs;
     this.heard = heard;
   }
 
@@ -230,17 +246,29 @@ class SpokenTurn {
   }
 
   text(id: string, delta: string, full: string | null): void {
+    if (this.ended) return;
+    if (id !== this.lastId) this.finishText();
+    this.lastId = id;
     const before = this.seen.get(id) ?? 0;
     const piece = full !== null && full.length >= before ? full.slice(before) : delta;
     this.seen.set(id, before + piece.length);
-    const joined = this.lastId !== null && this.lastId !== id ? `\n${piece}` : piece;
-    this.lastId = id;
-    this.say(this.speakable.push(joined));
+    this.say(this.speakable.push(piece));
+    if (full !== null) this.finishText();
+    else this.waitForQuiet();
+  }
+
+  // The text is over: all that is held of it is spoken now, not when the agent next writes.
+  finishText(): void {
+    if (this.ended) return;
+    clearTimeout(this.quietTimer);
+    this.say(this.speakable.end());
+    this.flush();
   }
 
   end(): void {
     if (this.ended) return;
     this.ended = true;
+    clearTimeout(this.quietTimer);
     this.say(this.speakable.end());
     void this.utterance?.then((utterance) => utterance?.end());
   }
@@ -248,11 +276,30 @@ class SpokenTurn {
   silence(): void {
     this.silenced = true;
     this.ended = true;
+    clearTimeout(this.quietTimer);
     void this.utterance?.then((utterance) => utterance?.cancel());
+  }
+
+  private waitForQuiet(): void {
+    clearTimeout(this.quietTimer);
+    this.quietTimer = setTimeout(() => {
+      const held = this.speakable.release();
+      if (held === null) return;
+      // The space keeps what comes next from being written against it.
+      this.say(`${held} `);
+      this.flush();
+    }, this.quietMs);
+  }
+
+  private flush(): void {
+    if (!this.unflushed) return;
+    this.unflushed = false;
+    void this.utterance?.then((utterance) => (utterance === null || this.silenced ? undefined : utterance.flush()));
   }
 
   private say(text: string): void {
     if (this.silenced || text.trim() === '') return;
+    this.unflushed = true;
     if (this.utterance === null) this.utterance = this.open();
     void this.utterance.then((utterance) => (utterance === null || this.silenced ? undefined : utterance.write(text)));
   }
