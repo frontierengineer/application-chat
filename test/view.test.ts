@@ -589,6 +589,36 @@ test('with no Target in its Deck, a Chat panel a person placed shows what is cho
   await page.close();
 });
 
+test('in the compact panel every button of the composer is a finger\'s size both ways, and all of them fit its narrowest', {}, async () => {
+  const page = await open('compact', { width: 390, height: 780 });
+  await page.getByRole('heading', { name: 'Chats' }).waitFor();
+  await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).click();
+  await page.getByLabel('Prompt', { exact: true }).fill('Check on the nightly build');
+  await page.getByLabel('Prompt', { exact: true }).press('Enter');
+  await page.locator('[data-part="user"]').first().waitFor();
+  await page.evaluate("window.stream('The nightly build is')");
+  await page.getByRole('button', { name: 'Stop', exact: true }).waitFor();
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 780 });
+    const measured = await page.locator('.composer button').evaluateAll((buttons) => {
+      const card = document.querySelector('.composer')!.getBoundingClientRect();
+      const beside = [...document.querySelectorAll('.composer .status > *, .composer select')].map((each) => each.getBoundingClientRect());
+      return buttons.map((button) => ({ name: button.getAttribute('aria-label') ?? button.textContent, box: button.getBoundingClientRect() }))
+        .filter(({ box }) => box.width > 0)
+        .map(({ name, box }) => ({
+          name,
+          small: box.width < 44 || box.height < 44,
+          outside: box.left < card.left || box.right > card.right,
+          covered: beside.some((other) => other.width > 0 && other.left < box.right && other.right > box.left && other.top < box.bottom && other.bottom > box.top),
+        }));
+    });
+    assert.ok(measured.length >= 4, `the microphone, Attach, Stop and Send show: ${JSON.stringify(measured)}`);
+    assert.deepEqual(measured.filter((each) => each.small || each.outside || each.covered), [], `at ${width} wide`);
+  }
+  await shot(page, 'compact-composer');
+  await page.close();
+});
+
 // A chat started in a slot of a workspace on the Laptop, whose agent read and edited the login test.
 async function chatInWorkspace(page: Page): Promise<void> {
   await page.getByRole('heading', { name: 'New chat' }).waitFor();

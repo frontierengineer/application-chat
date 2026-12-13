@@ -99,6 +99,10 @@ frontier-badge[data-state="running"]::before { animation: chat-pulse var(--chat-
 
 /* The compact panel is touched: controls grow to a finger's size. */
 .compact button:not(.entry), .compact select, .compact input, .compact summary { min-block-size: 44px; }
+.compact button:not(.entry) { min-inline-size: 44px; }
+/* What does not fit beside the composer's buttons goes on a line of its own, never under them. */
+.compact .composer frontier-row:has(> .realtime-toggle) { flex-wrap: wrap; }
+.compact .composer .status { flex: none; }
 .compact .composer { inline-size: calc(100% - 2 * var(--frontier-space-3)); margin-block-end: var(--frontier-space-3); }
 .compact .below-composer { inline-size: calc(100% - 2 * var(--frontier-space-3)); }
 `;
