@@ -7,12 +7,14 @@ import type {
   SpeechTranscription,
   Subscription,
   SessionMode,
+  ToastInput,
   TranscriptEvent,
   TurnEvent,
   TurnFinishedEvent,
 } from '../../../application';
 import { type ChatPrompt, type ChatRecord, keptUsage, promptText, startsAfresh } from '../shared.ts';
 import { withoutSpoken } from '../spoken.ts';
+import { failedToast, failure } from '../text.ts';
 import { type Attachment, buildPrompt } from './attachments.ts';
 import { stateBadge, stateOf } from './app.ts';
 import { ds, h, icon, info, say } from './dom.ts';
@@ -75,6 +77,7 @@ export interface ConversationHost extends ViewEnvironment {
   width(): Width;
   setWidth(width: Width): void;
   confirm(title: string, message: string, label: string): Promise<boolean>;
+  toast(toast: ToastInput): void;
   // Opens a file the agent named, in the File panel beside the chat.
   openFile(session: Session, path: string, line: number | null): Promise<Result<unknown>>;
   // The Surface's microphone and speaker, through the transcriber and synthesizer the person set as main.
@@ -97,7 +100,6 @@ export class Conversation {
   private replayDoubted = false;
   private wasActive = false;
   private historyProblem: string | null = null;
-  private actionProblem: string | null = null;
   private lastFinished: TurnFinishedEvent | null = null;
   private queued: { turnId: string; text: string } | null = null;
   private attachments: Attachment[] = [];
@@ -516,8 +518,7 @@ export class Conversation {
             ...group.versions.map((version) => h('option', { value: version.id, selected: current?.modelId === version.id }, version.label)))));
         select.addEventListener('change', async () => {
           if (select.value === '') return;
-          const answer = await session.setModel({ modelId: select.value });
-          this.reportAction(answer, t('conversation.model_unavailable'));
+          this.reportChoice(t('failed.model'), await session.setModel({ modelId: select.value }), t('conversation.model_unavailable'));
         });
         // A runtime may list many models: typing filters them by any words of the model's name, version or group.
         choices.push(ds('frontier-combobox', { label: t('conversation.model'), placeholder: t('conversation.find_model'), empty: t('conversation.no_model'), 'data-size': 'small', 'data-variant': 'ghost', ...info(t('conversation.model'), t('info.chat_model')) }, select));
@@ -532,8 +533,7 @@ export class Conversation {
         const select = h('select', { 'aria-label': t('conversation.mode'), 'data-size': 'small', 'data-variant': 'ghost', ...info(t('conversation.mode'), t('info.mode')) },
           ...modes.available.map((mode) => h('option', { value: mode.id, selected: mode.id === modes.current, title: mode.description ?? undefined }, mode.name)));
         select.addEventListener('change', async () => {
-          const answer = await session.setMode(select.value);
-          this.reportAction(answer);
+          this.reportChoice(t('failed.mode'), await session.setMode(select.value));
         });
         choices.push(select);
       }
@@ -551,7 +551,7 @@ export class Conversation {
       const model = session.model();
       if (!model) return;
       const answer = await session.setModel({ modelId: model.modelId, settings: { ...model.settings, [field.key]: select.value } });
-      this.reportAction(answer, this.host.t('conversation.model_unavailable'));
+      this.reportChoice(this.host.t('failed.setting', { setting: label }), answer, this.host.t('conversation.model_unavailable'));
     });
     return select;
   }
@@ -562,10 +562,19 @@ export class Conversation {
     this.drawHeader();
   }
 
-  private reportAction(answer: Result<unknown>, unavailableText?: string): void {
-    this.actionProblem = answer.ok ? null : answer.unavailable && unavailableText ? unavailableText : answer.message;
-    this.drawNotices();
+  // What an act did shows in the chat itself, so only why it did not is said.
+  private reportAction(undone: string, answer: Result<unknown>): void {
     if (answer.ok) this.drawHeader();
+    else this.host.toast(failedToast(this.host.t, undone, answer));
+  }
+
+  // A choice the agent did not take gives way to the one it still runs on.
+  private reportChoice(undone: string, answer: Result<unknown>, unavailableText?: string): void {
+    if (!answer.ok) {
+      this.choicesSignature = '';
+      this.drawChoices();
+    }
+    this.reportAction(undone, !answer.ok && answer.unavailable && unavailableText ? { ...answer, message: unavailableText } : answer);
   }
 
   private drawNotices(): void {
@@ -582,7 +591,6 @@ export class Conversation {
     if (this.historyProblem) {
       notices.push({ tone: 'warning', title: t('notice.history_title'), text: this.historyProblem, action: { label: t('notice.try_again'), said: t('info.try_again_history'), run: () => { const live = this.handle.session(); if (live) void this.loadHistory(live); } } });
     }
-    if (this.actionProblem) notices.push({ tone: 'danger', title: t('notice.action_title'), text: this.actionProblem, action: { label: t('notice.dismiss'), said: t('info.dismiss'), run: () => { this.actionProblem = null; this.drawNotices(); } } });
     this.notices.replaceChildren(...notices.filter((notice): notice is NonNullable<Notice> => notice !== null).map((notice) => h('div', { role: notice.tone === 'danger' ? 'alert' : 'status', 'data-tone': notice.tone },
       h('p', {}, h('strong', {}, notice.title), notice.text),
       notice.action ? h('button', { type: 'button', 'data-size': 'small', ...info(notice.action.label, notice.action.said), onclick: notice.action.run }, notice.action.label) : null,
@@ -625,7 +633,7 @@ export class Conversation {
           this.queued = null;
           if (this.textarea.value === '') this.textarea.value = queued.text;
         }
-        this.reportAction(answer);
+        this.reportAction(t('failed.queued'), answer);
         this.drawComposer();
       } }, t('turn.cancel_queued')));
     }
@@ -726,38 +734,39 @@ export class Conversation {
     this.stopButton.disabled = true;
     const answer = await session.cancel(turn.turnId);
     this.stopButton.disabled = false;
-    this.reportAction(answer);
+    this.reportAction(this.host.t('failed.stop'), answer);
   }
 
-  // A released chat has no workspace to read until it resumes, so nothing opens; an opened file clears what was said.
+  // A released chat has no workspace to read until it resumes, so nothing opens.
   private async openFile(path: string, line: number | null): Promise<void> {
     const session = this.handle.session();
-    if (session === null) {
-      this.reportAction({ ok: false, retriable: false, message: this.host.t('notice.file_released') });
-      return;
-    }
-    const opened = await this.host.openFile(session, path, line);
-    if (!opened.ok || this.actionProblem !== null) this.reportAction(opened);
+    const opened = session === null ? failure(this.host.t('failed.file_released'), false) : await this.host.openFile(session, path, line);
+    if (!opened.ok) this.reportAction(this.host.t('failed.file', { name: path.split('/').at(-1) || path }), opened);
   }
 
   private async release(): Promise<void> {
-    this.reportAction(await this.handle.release());
+    this.reportAction(this.titled('failed.release'), await this.handle.release());
   }
 
   private async resume(): Promise<void> {
-    if (this.handle.resume) this.reportAction(await this.handle.resume());
+    if (this.handle.resume) this.reportAction(this.titled('failed.resume'), await this.handle.resume());
   }
 
   private async rename(): Promise<void> {
     if (!this.handle.rename) return;
     const title = await this.host.promptName(this.host.t('conversation.rename_title'), this.handle.title());
     if (title === null || title.trim() === '') return;
-    this.reportAction(await this.handle.rename(title.trim()));
+    this.reportAction(this.titled('failed.rename'), await this.handle.rename(title.trim()));
   }
 
   private async remove(): Promise<void> {
     if (!this.handle.remove) return;
     const confirmed = await this.host.confirm(this.host.t('conversation.remove_title'), this.host.t('conversation.remove_message', { title: this.handle.title() }), this.host.t('conversation.remove_confirm'));
-    if (confirmed) this.reportAction(await this.handle.remove());
+    if (confirmed) this.reportAction(this.titled('failed.remove'), await this.handle.remove());
+  }
+
+  // By the chat's name, as a toast may be read once another chat shows.
+  private titled(token: string): string {
+    return this.host.t(token, { title: this.handle.title() });
   }
 }

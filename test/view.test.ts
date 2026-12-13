@@ -107,6 +107,15 @@ const promptsDrawn = (page: Page) => page.locator('frontier-transcript [data-par
 const promptsSent = (page: Page, sessionId: string) => page.evaluate<string[][]>(`window.installation.sessionMap.get(${JSON.stringify(sessionId)}).prompts.map((prompt) => typeof prompt === 'string' ? [prompt] : prompt.map((part) => part.text))`);
 
 const tabs = (page: Page) => page.evaluate<Tab[]>('window.deck.tabs()');
+interface Toasted { text: string; tone: string; priority?: string }
+// The one toast asked for since they were last read, with no notice in the chat telling it too.
+async function toasted(page: Page): Promise<Toasted> {
+  await eventually(async () => (await page.evaluate<number>('window.toasts.length')) > 0, 'a toast');
+  const [toast, ...more] = await page.evaluate<Toasted[]>('window.toasts.splice(0)');
+  assert.deepEqual(more, [], 'one act asks for one toast');
+  assert.equal(await page.locator('.notices [role="alert"]').count(), 0, 'what did not come of an act is not said in the chat');
+  return toast!;
+}
 const openedIn = (page: Page) => page.evaluate<Opened[]>('window.deck.opened');
 const chatInstanceValues = (page: Page) => page.evaluate<Record<string, unknown>>("window.deck.instances.find((instance) => instance.panelId === 'chat').values");
 const chatIdOf = (page: Page, title: string) => page.evaluate<string>(`(async () => { for (const key of (await window.installation.store.list('chats/')).value) { const chat = (await window.installation.store.getJson(key)).value; if (chat.title === ${JSON.stringify(title)}) return chat.id; } return ''; })()`);
@@ -703,7 +712,87 @@ test('a File tab says where a file cannot be shown: outside the workspace, in a 
   await page.evaluate("window.pressTab('Fix the flaky login test')");
   await page.evaluate('window.deck.mode = null');
   await pressNamed(page, '/repo/test/login.test.ts');
-  await page.getByText('This Deck has no Target for Chat to open in.').waitFor();
+  assert.deepEqual(await toasted(page), { text: 'login.test.ts was not opened. This Deck has no Target for Chat to open in.', tone: 'danger' });
+
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Release', exact: true }).click();
+  await page.getByText('Its agent is stopped and its workspace slot is free.', { exact: false }).waitFor();
+  await pressNamed(page, '/repo/test/login.test.ts');
+  assert.deepEqual(await toasted(page), { text: 'login.test.ts was not opened. The chat is released, so its workspace cannot be read. Resume the chat, then open the file.', tone: 'danger', priority: 'high' });
+  assert.deepEqual(await page.locator('.notices [role="status"] strong').allTextContents(), ['Released'], 'that the chat is released goes on, so it stays in the chat');
+  await page.close();
+});
+
+test('an act of the chat that did not come about is said in a toast that names it, why and what to do, with no notice in the chat; a choice not taken gives way to the one in use', {}, async () => {
+  const page = await open('deck');
+  await startChat(page, 'Fix the flaky login test');
+  await eventually(async () => (await page.getByLabel('Mode', { exact: true }).count()) === 1, 'the modes');
+  // What a method of the chat's session, or of the store, answers from here on.
+  const answers = (of: 'session' | 'store', method: string, answer: Record<string, unknown>) => page.evaluate(`(${of === 'store' ? 'window.installation.store' : "window.installation.sessionMap.get('session-1')"}).${method} = async () => (${JSON.stringify({ ok: false, ...answer })})`);
+  const restored = (of: 'session' | 'store', method: string) => page.evaluate(`delete (${of === 'store' ? 'window.installation.store' : "window.installation.sessionMap.get('session-1')"}).${method}`);
+  const more = async (item: string) => {
+    await page.getByRole('button', { name: 'More' }).click();
+    await page.getByRole('menuitem', { name: item, exact: true }).click();
+  };
+  const model = page.getByRole('combobox', { name: 'Model' });
+  const choose = async (name: string) => {
+    await model.click();
+    await page.keyboard.type(name);
+    await page.keyboard.press('Enter');
+  };
+
+  await answers('session', 'setModel', { unavailable: true, message: 'No model changes.' });
+  await choose('opus');
+  assert.deepEqual(await toasted(page), { text: 'The model was not changed. This agent does not change its model during a session. Start a new chat to use another model.', tone: 'danger' });
+  await eventually(async () => (await model.inputValue()) === "Agent's default", 'the picker to show the model in use');
+  await restored('session', 'setModel');
+  await choose('opus');
+  await page.getByLabel('Effort', { exact: true }).waitFor();
+  const effort = await page.getByLabel('Effort', { exact: true }).inputValue();
+  await answers('session', 'setModel', { retriable: false, message: 'the agent refused that effort' });
+  await page.getByLabel('Effort', { exact: true }).selectOption('high');
+  assert.deepEqual(await toasted(page), { text: 'Effort was not changed. The agent refused that effort.', tone: 'danger', priority: 'high' });
+  assert.equal(await page.getByLabel('Effort', { exact: true }).inputValue(), effort, 'the setting in use shows');
+  await answers('session', 'setMode', { retriable: true, message: 'the worker did not answer' });
+  await page.getByLabel('Mode', { exact: true }).selectOption('plan');
+  assert.deepEqual(await toasted(page), { text: 'The mode was not changed. The worker did not answer. Try again.', tone: 'danger' });
+  assert.equal(await page.getByLabel('Mode', { exact: true }).inputValue(), 'default', 'the mode in use shows');
+
+  await page.getByLabel('Prompt', { exact: true }).fill('Run the suite');
+  await page.getByLabel('Prompt', { exact: true }).press('Enter');
+  await page.getByRole('button', { name: 'Stop', exact: true }).waitFor();
+  await page.getByLabel('Prompt', { exact: true }).fill('And the linter');
+  await page.getByLabel('Prompt', { exact: true }).press('Enter');
+  await page.getByText('Prompt queued').waitFor();
+  await answers('session', 'cancel', { retriable: true, message: 'the worker did not answer' });
+  await page.getByRole('button', { name: 'Cancel queued prompt' }).click();
+  assert.deepEqual(await toasted(page), { text: 'The queued prompt was not canceled. The worker did not answer. Try again.', tone: 'danger' });
+  assert.equal(await page.getByText('Prompt queued').isVisible(), true, 'it is still queued');
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  assert.deepEqual(await toasted(page), { text: 'The turn was not stopped. The worker did not answer. Try again.', tone: 'danger' });
+  await restored('session', 'cancel');
+  await page.getByRole('button', { name: 'Cancel queued prompt' }).click();
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await eventually(async () => !(await page.getByRole('button', { name: 'Stop', exact: true }).isVisible()), 'the turn to stop');
+
+  await answers('store', 'putJsonEntry', { retriable: true, message: 'Another change to this chat was being saved at the same moment. Try again.' });
+  await page.evaluate("window.modalAnswers.push({ title: 'The login test' })");
+  await more('Rename');
+  assert.deepEqual(await toasted(page), { text: '“Fix the flaky login test” was not renamed. Another change to this chat was being saved at the same moment. Try again.', tone: 'danger' }, 'a reason that says to try again is not told twice');
+  await restored('store', 'putJsonEntry');
+  const releasing = (answer: Record<string, unknown> | null) => page.evaluate(`window.installation.releaseFailure = ${JSON.stringify(answer)}`);
+  await releasing({ ok: false, retriable: true, message: 'The disk is full.', detail: { kind: 'workNotKept' } });
+  await more('Release');
+  assert.deepEqual(await toasted(page), { text: '“Fix the flaky login test” was not released. The agent stopped, but this chat\'s work in its slot was not kept, so its session still holds the slot and is not released: The disk is full. Try releasing again.', tone: 'danger' });
+  await releasing({ ok: false, retriable: false, message: 'This session is another Application\'s.' });
+  await more('Remove');
+  assert.deepEqual(await toasted(page), { text: '“Fix the flaky login test” was not removed. This session is another Application\'s.', tone: 'danger', priority: 'high' });
+  await releasing(null);
+  await more('Release');
+  await page.getByText('Its agent is stopped and its workspace slot is free.', { exact: false }).waitFor();
+  await page.evaluate("window.installation.host = { methods: {} }");
+  await page.locator('.notices').getByRole('button', { name: 'Resume' }).click();
+  assert.deepEqual(await toasted(page), { text: '“Fix the flaky login test” was not resumed. No such method.', tone: 'danger' });
   await page.close();
 });
 

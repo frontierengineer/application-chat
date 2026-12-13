@@ -1,4 +1,4 @@
-import type { AvailableModel, SurfaceContext } from '../../../application';
+import type { AvailableModel, SurfaceContext, ToastInput } from '../../../application';
 import { registration as host } from '../../host.ts';
 import { registration as surface } from '../../surface.ts';
 import translations from '../../translations.json';
@@ -65,6 +65,7 @@ const speechContext = {
 
 const preferences = new Map<string, unknown>();
 const clipboard: string[] = [];
+const toasts: ToastInput[] = [];
 const modalAnswers: unknown[] = [];
 // The Shell's Deck, as a panel of Chat sees it: the Chats panel placed beside a Target, single or multi, that
 // holds what is opened. `open` brings forward the tab opened on the key or adds one, or in a single Target hands
@@ -169,6 +170,7 @@ function surfaceContext(type: SurfaceType, self: Instance): SurfaceContext & { l
       delete: (key: string) => void preferences.delete(key),
     },
     clipboard: { copy: async (text: string) => { clipboard.push(text); return ok; } },
+    toasts: { show: async (toast: ToastInput) => { toasts.push(toast); return ok; } },
     cursor: { insertText: async () => ok },
     panels: {
       update: async () => ok,
@@ -227,6 +229,7 @@ Object.assign(window, {
   installation,
   surfacePreferences: { get: (key: string) => preferences.get(key) ?? null },
   clipboard,
+  toasts,
   modalAnswers,
   deck,
   speech,

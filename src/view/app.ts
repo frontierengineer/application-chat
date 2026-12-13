@@ -422,6 +422,7 @@ export class ChatApp {
         const answer = await this.context.modals.confirm({ title, message, confirmLabel: label, danger: true });
         return answer.ok && answer.value === true;
       },
+      toast: (toast) => void this.context.toasts.show(toast),
       openFile: (session, path, line) => openFile(this.context, session, path, line),
     };
   }
