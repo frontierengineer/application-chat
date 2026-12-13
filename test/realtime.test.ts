@@ -67,7 +67,7 @@ class Fakes {
 const text = (id: string, delta: string, partial = true, full: string | null = null): TranscriptEvent => ({ type: 'text', id, delta, partial, text: full, timestamp: null });
 const turnStart = (prompt: string): TranscriptEvent => ({ type: 'turn_start', userPrompt: prompt, turnId: 't', timestamp: null });
 const done = (): TranscriptEvent => ({ type: 'done', stopReason: 'end_turn', usage: { contextUsed: 0, contextWindow: 0, costAmount: null, costCurrency: null }, timestamp: null });
-const final = (text: string): LiveTranscriptionEvent => ({ kind: 'final', utteranceId: 'u', text, startMs: 0, endMs: 1, words: null });
+const final = (text: string, endMs = 1): LiveTranscriptionEvent => ({ kind: 'final', utteranceId: 'u', text, startMs: 0, endMs, words: null });
 
 test('what the person says settles and goes as one prompt; partials show as heard until then, and noise is never sent', async () => {
   const fakes = new Fakes();
@@ -78,13 +78,36 @@ test('what the person says settles and goes as one prompt; partials show as hear
   fakes.say(final('Fix the login test,'), { kind: 'speech-started', atMs: 900 });
   await tick(20);
   assert.deepEqual(fakes.sent, []);
-  fakes.say(final('then run it.'));
+  fakes.say(final('then run it.', 2000));
   await tick(20);
   assert.deepEqual(fakes.sent, ['Fix the login test, then run it.']);
   assert.equal(fakes.phase, 'waiting');
-  fakes.say({ kind: 'speech-started', atMs: 3000 }, final('[BLANK_AUDIO]'), final(' . '));
+  fakes.say({ kind: 'speech-started', atMs: 3000 }, final('[BLANK_AUDIO]', 3500), final(' . ', 3600));
   await tick(20);
   assert.deepEqual(fakes.sent, ['Fix the login test, then run it.']);
+});
+
+test('words settled while the person speaks again go with what they say next, and a sound with no words in it is heard out', async () => {
+  const fakes = new Fakes();
+  await fakes.realtime.start();
+  fakes.say({ kind: 'speech-started', atMs: 0 }, { kind: 'speech-started', atMs: 1500 }, final('Open the log,', 800));
+  await tick(20);
+  assert.deepEqual([fakes.sent, fakes.phase], [[], 'hearing'], 'the person is still speaking');
+  fakes.say(final('then read me the last line.', 3000), { kind: 'speech-ended', atMs: 3000 });
+  await tick(20);
+  assert.deepEqual(fakes.sent, ['Open the log, then read me the last line.']);
+  fakes.agent(turnStart('Open the log'), text('a', 'It says the build passed. '));
+  await tick();
+  fakes.utterances[0]!.hear({ kind: 'started' });
+  fakes.say({ kind: 'speech-started', atMs: 9000 });
+  assert.equal(fakes.phase, 'hearing');
+  fakes.say({ kind: 'speech-ended', atMs: 9300 });
+  assert.equal(fakes.phase, 'speaking', 'a cough leaves the reply playing on');
+  fakes.agent(done());
+  fakes.say({ kind: 'speech-started', atMs: 9600 }, { kind: 'speech-ended', atMs: 9900 });
+  assert.equal(fakes.phase, 'speaking', 'and so once the turn is over and its last words still play');
+  await tick(20);
+  assert.equal(fakes.sent.length, 1);
 });
 
 test("the agent's reply is spoken as it streams, without its code, in one interruptible utterance that ends with the turn", async () => {

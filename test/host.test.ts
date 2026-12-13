@@ -237,6 +237,10 @@ test('a turn that ends while no view shows its chat raises a notification; one t
   session.finish(sent.turnId as string);
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(installation.notified.length, 1, 'a chat on screen is not notified');
+  await installation.store.putJson({ key: `seen/${created.chatId}`, value: { at: 0 } });
+  const last = value(await call<PromptChatOutput>('prompt-chat', { chatId: created.chatId, prompt: 'And the licence' }));
+  session.finish(last.turnId as string);
+  await until(() => installation.notified.length === 2, 'the notification of a chat just left');
 });
 
 test('create-chat takes the id a view opened the chat\'s tab on, and refuses one that is no id or that a chat has', async () => {
@@ -332,6 +336,29 @@ test('rules in a queued turn count only once the agent begins it: one cancelled 
   await new Promise((resolve) => setTimeout(resolve, 10));
   await say('four');
   assert.equal(toldOf(installation, 'session-1').at(-1), 'marker');
+});
+
+test('the rules for real time go again with the next spoken turn when the turn that carried them failed, even at once', async () => {
+  const { installation, call } = setup();
+  installation.agent = () => undefined;
+  const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1' }));
+  const session = installation.sessionMap.get('session-1')!;
+  const say = async (prompt: string) => value(await call<PromptChatOutput>('prompt-chat', { chatId: created.chatId, prompt, spoken: true }));
+  const heldNow = () => (installation.store.peek(`chats/${created.chatId}`) as ChatRecord).spokenRules ?? null;
+  const first = await say('one');
+  await until(() => heldNow() !== null, 'the rules to be held');
+  session.fail(first.turnId as string, 'The model did not answer.');
+  await until(() => heldNow() === null, 'the rules to be let go');
+  installation.agent = (_session, turnId) => session.fail(turnId, 'The model did not answer.');
+  await say('two');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(heldNow(), null, 'a turn that failed before its prompt was answered holds nothing');
+  installation.agent = () => undefined;
+  const third = await say('three');
+  session.finish(third.turnId as string);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await say('four');
+  assert.deepEqual(toldOf(installation, 'session-1'), ['rules', 'rules', 'rules', 'marker']);
 });
 
 test('a released chat started again by a spoken turn in the background keeps the person\'s words alone as the prompt it starts with', async () => {

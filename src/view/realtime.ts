@@ -42,6 +42,7 @@ export class Realtime {
   private committed = '';
   private partial = '';
   private speaking = false;
+  private startedAt = 0;
   private settleTimer: ReturnType<typeof setTimeout> | undefined = undefined;
   private generation = 0;
   private turn: SpokenTurn | null = null;
@@ -126,6 +127,7 @@ export class Realtime {
     if (event.kind === 'speech-started') {
       clearTimeout(this.settleTimer);
       this.speaking = true;
+      this.startedAt = event.atMs;
       this.set('hearing');
     } else if (event.kind === 'partial') {
       this.partial = event.text.trim();
@@ -133,11 +135,16 @@ export class Realtime {
     } else if (event.kind === 'final') {
       this.partial = '';
       if (worthSaying(event.text)) this.committed = `${this.committed} ${event.text.trim()}`.trim();
+      // The person went on speaking before these words were settled, so they go with what is being said now.
+      if (this.speaking && event.endMs <= this.startedAt) {
+        this.changed();
+        return;
+      }
       this.speaking = false;
       this.settleSoon();
     } else if (event.kind === 'speech-ended') {
       this.speaking = false;
-      this.changed();
+      this.settleSoon();
     } else if (event.kind === 'turn-ended') {
       clearTimeout(this.settleTimer);
       void this.sendHeard();
@@ -153,13 +160,12 @@ export class Realtime {
 
   private settleSoon(): void {
     clearTimeout(this.settleTimer);
-    if (this.live?.judgesTurns === true) {
-      this.changed();
+    if (this.committed === '') {
+      this.set(this.turnBusy() || this.turn?.playing === true ? this.phaseOfTurn() : 'listening');
       return;
     }
-    this.settleTimer = setTimeout(() => void this.sendHeard(), this.settleMs);
-    if (this.committed === '') this.set(this.turnBusy() ? this.phaseOfTurn() : 'listening');
-    else this.changed();
+    if (this.live?.judgesTurns !== true) this.settleTimer = setTimeout(() => void this.sendHeard(), this.settleMs);
+    this.changed();
   }
 
   private async sendHeard(): Promise<void> {

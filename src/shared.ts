@@ -115,7 +115,8 @@ export function chatKey(chatId: string): string {
   return `chats/${chatId}`;
 }
 
-// Written while a view shows the chat to a person, so its finished turns need no notification.
+// Written while a view shows the chat to a person, so its finished turns need no notification, and at 0 once it no
+// longer does.
 export function seenKey(chatId: string): string {
   return `seen/${chatId}`;
 }

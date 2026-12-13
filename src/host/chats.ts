@@ -188,7 +188,9 @@ async function startSession(context: MethodCallContext, chat: ChatRecord, revisi
 // the conversation afresh, which it does only then too. usageKept settles once all the turns said of usage is written.
 interface FollowedTurns {
   started: string | null;
+  // The turn that carries the rules for real time, and the last one that failed.
   rulesTurn: string | null;
+  failedTurn: string | null;
   freshTurn: string | null;
   usageKept: Promise<void>;
   unsubscribe(): void;
@@ -200,15 +202,20 @@ function followTurns(context: MethodCallContext, chatId: string, session: Sessio
   const key = `${chatId} ${session.id}`;
   const known = followed.get(key);
   if (known) return known;
-  const turns: FollowedTurns = { started: null, rulesTurn: null, freshTurn: null, usageKept: Promise.resolve(), unsubscribe() {} };
+  const turns: FollowedTurns = { started: null, rulesTurn: null, failedTurn: null, freshTurn: null, usageKept: Promise.resolve(), unsubscribe() {} };
   followed.set(key, turns);
   const subscription = session.watchTurns((event) => {
     if (event.type === 'turn.started') {
       turns.started = event.turnId;
-      if (turns.rulesTurn === event.turnId) void rulesHeld(context, chatId, session);
+      if (turns.rulesTurn === event.turnId) void rulesHeld(context, chatId, session, turns, event.turnId);
       if (turns.freshTurn === event.turnId) keepUsage(context, chatId, session, turns, null);
     }
     if (event.type !== 'turn.finished') return;
+    if (event.error !== null) {
+      turns.failedTurn = event.turnId;
+      // An agent may not hold what a turn that failed told it, so the next spoken turn carries the rules again.
+      if (turns.rulesTurn === event.turnId) void update(context, chatId, (current) => ({ ...current, spokenRules: null }));
+    }
     if (event.usage !== null) keepUsage(context, chatId, session, turns, event.usage);
     void notifyFinished(context, chatId, event.stopReason, event.error);
   });
@@ -243,8 +250,8 @@ function conversationOf(session: Session, chat: ChatRecord): string {
   return agentSessionOf(session, chat.agentSessionId) ?? session.id;
 }
 
-async function rulesHeld(context: MethodCallContext, chatId: string, session: Session): Promise<void> {
-  await update(context, chatId, (current) => ({ ...current, spokenRules: { agentSessionId: conversationOf(session, current), contextUsed: 0 } }));
+async function rulesHeld(context: MethodCallContext, chatId: string, session: Session, turns: FollowedTurns, turnId: string): Promise<void> {
+  await update(context, chatId, (current) => (turns.failedTurn === turnId ? current : { ...current, spokenRules: { agentSessionId: conversationOf(session, current), contextUsed: 0 } }));
 }
 
 // Keeps on the chat's record what a turn reported, or null once one starts the conversation afresh. Each is written
@@ -278,9 +285,10 @@ async function send(context: MethodCallContext, chat: ChatRecord, session: Sessi
   const receipt = await session.prompt({ prompt: spoken ? spokenPrompt(prompt, rules) : prompt });
   if (!receipt.ok) return receipt;
   const { turnId, queued } = receipt.value;
-  // A queued turn may be cancelled or replaced before the agent has it, so the rules in it count once it starts.
+  // A queued turn may be cancelled or replaced before the agent has it, so the rules in it count once it starts, and
+  // those of any turn no longer count once it fails.
   const waits = queued && turns.started !== turnId;
-  if (rules && waits) turns.rulesTurn = turnId;
+  if (rules && !losesRules(prompt)) turns.rulesTurn = turnId;
   if (startsAfresh(prompt)) {
     turns.freshTurn = turnId;
     if (turns.started === turnId) keepUsage(context, chat.id, session, turns, null);
@@ -291,7 +299,7 @@ async function send(context: MethodCallContext, chat: ChatRecord, session: Sessi
     agentSessionId: agentSessionOf(session, current.agentSessionId),
     starting: null,
     startFailure: null,
-    ...(rules && !waits ? { spokenRules: { agentSessionId: conversationOf(session, current), contextUsed: 0 } } : {}),
+    ...(rules && !waits && turns.failedTurn !== turnId ? { spokenRules: { agentSessionId: conversationOf(session, current), contextUsed: 0 } } : {}),
     ...(losesRules(prompt) ? { spokenRules: null } : {}),
   }));
   return { sessionId: session.id, turnId, queued };

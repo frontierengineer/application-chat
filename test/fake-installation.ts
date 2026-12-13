@@ -237,6 +237,14 @@ export class FakeSession {
   }
 
   // Ends the turn with the context it used, or null for an agent that reports nothing of it.
+  // The agent failed, so the turn is over with no reason to stop.
+  fail(turnId: string, error: string): void {
+    if (this.turn?.turnId !== turnId) return;
+    this.turn = null;
+    this.turnWatchers.emit({ type: 'turn.finished', sessionId: this.id, turnId, timestamp: this.installation.now(), stopReason: null, error, usage: null, tokens: null });
+    this.installation.changed('session', this.id);
+  }
+
   finish(turnId: string, stopReason: 'end_turn' | 'cancelled' = 'end_turn', contextUsed: number | null = 1200 * this.turns): void {
     if (this.turn?.turnId !== turnId) return;
     const usage = contextUsed === null ? null : { contextUsed, contextWindow: 200000, costAmount: 0.01 * this.turns, costCurrency: 'USD' };

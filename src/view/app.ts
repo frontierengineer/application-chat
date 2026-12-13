@@ -37,6 +37,8 @@ export class ChatApp {
   private conversation: Conversation | null = null;
   private form: NewChatForm | null = null;
   private loaded = false;
+  // The chat last marked as shown to the person, until it is marked as left.
+  private inSight: string | null = null;
   private redrawQueued = false;
   private readonly list = h('div', { class: 'chat-list' });
   private readonly sidebar: HTMLElement;
@@ -106,9 +108,12 @@ export class ChatApp {
       this.conversation?.focus();
       this.markSeen();
     });
+    this.context.lifecycle.onBlur(() => this.markSeen());
+    document.addEventListener('visibilitychange', () => this.markSeen());
     const seen = window.setInterval(() => this.markSeen(), SEEN_MILLISECONDS / 3);
     this.context.lifecycle.onUnmount(() => {
       window.clearInterval(seen);
+      this.markSeen(null);
       this.conversation?.dispose();
       this.flushDrafts();
     });
@@ -152,10 +157,18 @@ export class ChatApp {
     return this.sessions.has(sessionId) ? { kind: 'session', id: sessionId } : null;
   }
 
-  // While this view shows a chat to the person, its finished turns need no notification.
-  private markSeen(): void {
-    if (this.layout === 'list' || this.selection?.kind !== 'chat' || !this.context.lifecycle.isFocused() || document.visibilityState === 'hidden') return;
-    void this.context.store.putJson({ key: seenKey(this.selection.id), value: { at: Date.now() } });
+  // While this view shows a chat to the person, its finished turns need no notification; from the moment it no longer
+  // does, they do.
+  private markSeen(shown = this.chatInSight()): void {
+    const left = this.inSight;
+    this.inSight = shown;
+    if (left !== null && left !== shown) void this.context.store.putJson({ key: seenKey(left), value: { at: 0 } });
+    if (shown !== null) void this.context.store.putJson({ key: seenKey(shown), value: { at: Date.now() } });
+  }
+
+  private chatInSight(): string | null {
+    if (this.layout === 'list' || this.selection?.kind !== 'chat' || !this.context.lifecycle.isFocused() || document.visibilityState === 'hidden') return null;
+    return this.selection.id;
   }
 
   private firstChat(): Selection {
