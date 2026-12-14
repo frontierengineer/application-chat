@@ -149,9 +149,10 @@ them.
 #### What the agent is told
 
 The Application Interface gives a prompt no system or developer message, and a
-part of it no audience. So the mark and the rules go as a text part of their
-own after the person's words, in a `<system-reminder>` block, the form agents
-know as their harness speaking and not the person. Chat leaves the block out of
+part of it no audience. So the mark and the rules follow the person's words in a
+`<system-reminder>` block, the form agents know as their harness speaking and
+not the person. The block is in the same text part as those words, since an
+agent reports each part of a prompt as a turn of its own. Chat leaves it out of
 every prompt it draws, live and when the conversation is loaded again; another
 view of the same session shows the prompt as the agent was given it.
 

@@ -261,9 +261,9 @@ test('create-chat takes the id a view opened the chat\'s tab on, and refuses one
 // What each prompt the session was sent tells its agent of real time: nothing, the marker, or the rules with it.
 const toldOf = (installation: FakeInstallation, sessionId: string): string[] =>
   installation.sessionMap.get(sessionId)!.prompts.map((prompt) => {
-    const block = typeof prompt === 'string' ? undefined : prompt.slice(1).find((part) => part.type === 'text');
-    if (block?.type !== 'text' || !block.text.includes('Real-time voice turn')) return 'nothing';
-    return block.text.includes(RULES) ? 'rules' : 'marker';
+    const told = typeof prompt === 'string' ? [prompt] : prompt.flatMap((part) => (part.type === 'text' && part.text.includes('Real-time voice turn') ? [part.text] : []));
+    if (!told.some((text) => text.includes('Real-time voice turn'))) return 'nothing';
+    return told.some((text) => text.includes(RULES)) ? 'rules' : 'marker';
   });
 
 test('a chat\'s first spoken turn carries the rules for real time, each later one the marker alone and a typed one nothing, through a release and a restart of the Host', async () => {

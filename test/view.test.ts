@@ -862,10 +862,9 @@ test('real-time talk: the toggle beside Attach listens, sends what is said once 
 
   const [typed, first, second] = await promptsSent(page, 'session-1');
   assert.deepEqual(typed, ['Fix the flaky login test'], 'a typed prompt tells the agent nothing of real time');
-  assert.equal(first![0], 'Now run the whole suite.');
-  assert.match(first![1]!, /^<system-reminder>\nReal-time voice turn:[^]*\n1\. Reply at once\.[^]*<\/system-reminder>$/, 'the first spoken turn carries the rules');
-  assert.equal(second![0], 'Stop, commit it instead.');
-  assert.match(second![1]!, /^<system-reminder>\nReal-time voice turn: [^\n]*\n<\/system-reminder>$/, 'a later one carries the marker alone');
+  assert.deepEqual([first!.length, second!.length], [1, 1], 'a spoken turn is one part, which the agent reports as one turn');
+  assert.match(first![0]!, /^Now run the whole suite\.\n\n<system-reminder>\nReal-time voice turn:[^]*\n1\. Reply at once\.[^]*<\/system-reminder>$/, 'the first spoken turn carries the rules');
+  assert.match(second![0]!, /^Stop, commit it instead\.\n\n<system-reminder>\nReal-time voice turn: [^\n]*\n<\/system-reminder>$/, 'a later one carries the marker alone');
   const given = ['Fix the flaky login test', 'Now run the whole suite.', 'Stop, commit it instead.'];
   assert.deepEqual(await promptsDrawn(page), given, 'live, each prompt is drawn as the person gave it');
   const before = await replaysOf(page, 'session-1');
@@ -907,7 +906,7 @@ test('a public session no chat runs is told of real time too: the rules with the
   await speak(page, 'u2', 'Then start.');
   await page.locator('[data-part="user"]', { hasText: 'Then start.' }).waitFor();
   const sent = await promptsSent(page, 'session-1');
-  assert.deepEqual(sent.map((prompt) => [prompt[0], prompt[1]!.includes('1. Reply at once.')]), [['What are you doing?', true], ['Then start.', false]]);
+  assert.deepEqual(sent.map((prompt) => [prompt.length, prompt[0]!.split('\n\n<system-reminder>')[0], prompt[0]!.includes('1. Reply at once.')]), [[1, 'What are you doing?', true], [1, 'Then start.', false]]);
   assert.deepEqual(await promptsDrawn(page), ['What are you doing?', 'Then start.']);
   await page.close();
 });

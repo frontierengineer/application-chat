@@ -2,8 +2,9 @@ import type { PromptContentPart, TranscriptEvent } from '../../application';
 import { type ChatPrompt, promptText, startsAfresh } from './shared.ts';
 
 // What an agent is told of a turn spoken in real time. The Application Interface gives a prompt no system or developer
-// message and a part no audience, so it goes as a text part of its own after the person's words, in the tag agents
-// know as an instruction from their harness and not from the person, and Chat leaves it out wherever it draws a prompt.
+// message and a part no audience, so it follows the person's words in the tag agents know as an instruction from their
+// harness and not from the person, and Chat leaves it out wherever it draws a prompt. It is in the same text part as
+// those words, since an agent reports each part of a prompt as a turn of its own.
 const OPENS = 'Real-time voice turn:';
 
 // With every spoken turn. A typed turn carries nothing, so leaving real time needs no message.
@@ -17,16 +18,19 @@ export const RULES = `Real-time rules, for this turn and every later one marked 
 4. Put long or visual content in a file, or offer it. Never read it out.
 Answer turns without the mark as usual.`;
 
-const BLOCK = new RegExp(`\\n?<system-reminder>\\n${OPENS}[\\s\\S]*?</system-reminder>`, 'g');
+const BLOCK = new RegExp(`\\n{0,2}<system-reminder>\\n${OPENS}[\\s\\S]*?</system-reminder>`, 'g');
 
 // The prompt as a spoken turn sends it, with the rules too when the agent does not hold them.
 export function spokenPrompt(prompt: ChatPrompt, rules: boolean): ChatPrompt {
   const said: readonly PromptContentPart[] = typeof prompt === 'string' ? [{ type: 'text', text: prompt }] : prompt;
-  return [...said, { type: 'text', text: `<system-reminder>\n${rules ? `${MARKER}\n\n${RULES}` : MARKER}\n</system-reminder>` }];
+  const block = `<system-reminder>\n${rules ? `${MARKER}\n\n${RULES}` : MARKER}\n</system-reminder>`;
+  const words = said.findIndex((part) => part.type === 'text');
+  if (words === -1) return [...said, { type: 'text', text: block }];
+  return said.map((part, index) => (index === words && part.type === 'text' ? { ...part, text: `${part.text}\n\n${block}` } : part));
 }
 
 // A transcript's event with only the person's own words in its prompt; null for a prompt that was the block alone, as
-// an agent replaying each part of a prompt by itself gives it.
+// an agent replays each part by itself of the prompts Chat once sent with the block as a part of its own.
 export function withoutSpoken(event: TranscriptEvent): TranscriptEvent | null {
   if (event.type !== 'turn_start') return event;
   const userPrompt = event.userPrompt.replace(BLOCK, '');
