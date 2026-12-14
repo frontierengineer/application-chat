@@ -130,7 +130,7 @@ export class Realtime {
       this.startedAt = event.atMs;
       this.set('hearing');
     } else if (event.kind === 'partial') {
-      this.partial = event.text.trim();
+      this.partial = worthSaying(event.text) ? event.text.trim() : '';
       this.changed();
     } else if (event.kind === 'final') {
       this.partial = '';
@@ -331,9 +331,10 @@ class SpokenTurn {
   }
 }
 
-// Words, not a transcriber's mark for silence or noise such as "[BLANK_AUDIO]" or "(wind blowing)".
+// How a transcriber marks a sound that is not speech: "[BLANK_AUDIO]", "(wind blowing)", "*sigh*" or "♪", and, where
+// it stopped in the middle of one, "(beep".
+const MARKED_SOUND = /\[[^\]]*(?:\]|$)|\([^)]*(?:\)|$)|\*(?=\S)[^*]*(?:\*|$)|[♪♫][^♪♫]*(?:[♪♫]|$)/gu;
+
 function worthSaying(text: string): boolean {
-  const trimmed = text.trim();
-  if (/^[[(].*[\])]$/.test(trimmed)) return false;
-  return /\p{L}|\p{N}/u.test(trimmed);
+  return /[\p{L}\p{N}]/u.test(text.replace(MARKED_SOUND, ' '));
 }

@@ -123,7 +123,7 @@ them.
 - What the person says shows under the composer as it is heard. Once the
   transcriber settles a phrase, after the pause its settings ask for, and a
   quarter second passes with no new speech, it goes as the next prompt. Noise
-  the transcriber marks, such as `[BLANK_AUDIO]`, is never sent.
+  the transcriber marks, such as `[BLANK_AUDIO]` or `*sigh*`, is never sent.
 - The agent is told of it. Each spoken turn carries a short mark that the
   person said it aloud and the reply is read aloud, and the first one of a
   conversation also the rules: answer at once with a short sentence, before

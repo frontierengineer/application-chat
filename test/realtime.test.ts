@@ -82,7 +82,9 @@ test('what the person says settles and goes as one prompt; partials show as hear
   await tick(20);
   assert.deepEqual(fakes.sent, ['Fix the login test, then run it.']);
   assert.equal(fakes.phase, 'waiting');
-  fakes.say({ kind: 'speech-started', atMs: 3000 }, final('[BLANK_AUDIO]', 3500), final(' . ', 3600));
+  fakes.say({ kind: 'speech-started', atMs: 3000 }, { kind: 'partial', utteranceId: 'u', text: '*sigh*' });
+  assert.equal(fakes.realtime.state().heard, '');
+  for (const sound of ['[BLANK_AUDIO]', ' . ', '*sigh*', '(beep', '(sigh) *cough*', '♪']) fakes.say(final(sound, 3500));
   await tick(20);
   assert.deepEqual(fakes.sent, ['Fix the login test, then run it.']);
 });
