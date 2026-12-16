@@ -17,6 +17,7 @@ class Fakes {
   liveCancelled = 0;
   utterances: Spoken[] = [];
   sent: string[] = [];
+  asked: unknown = null;
   sendAnswer: Result<unknown> = { ok: true, value: {} };
   states: RealtimeState[] = [];
   realtime: Realtime;
@@ -24,12 +25,14 @@ class Fakes {
   constructor() {
     this.realtime = new Realtime({
       language: 'en-US',
+      conversation: 'chat:7',
       t: (token, values) => `${token}${values ? ` ${JSON.stringify(values)}` : ''}`,
       transcription: {
-        live: async (_options, handler) => {
+        live: async (options, handler) => {
+          this.asked = options;
           if (this.liveAnswer) return this.liveAnswer as never;
           this.heard = handler;
-          return { ok: true, value: { judgesTurns: false, flush: async () => ok, stop: async () => ok, cancel: () => { this.liveCancelled += 1; } } };
+          return { ok: true, value: { id: 'heard-1', applicationId: 'github.com/acme/scribe', judgesTurns: false, flush: async () => ok, stop: async () => ok, cancel: () => { this.liveCancelled += 1; } } };
         },
       },
       synthesis: {
@@ -39,6 +42,8 @@ class Fakes {
           const spoken: Spoken = { written: [], flushed: [], ended: false, cancelled: false, hear: handler };
           this.utterances.push(spoken);
           return { ok: true, value: {
+            id: 'said-1',
+            applicationId: 'github.com/acme/voice',
             write: async (text: string) => { spoken.written.push(text); return ok; },
             flush: async () => { spoken.flushed.push(spoken.written.join('')); return ok; },
             end: async () => { spoken.ended = true; return ok; },
@@ -293,4 +298,49 @@ test('a reply spoken over or stopped is told nothing more, though a quiet was wa
     await tick(60);
     assert.deepEqual(fakes.utterances.map((spoken) => [spoken.written, spoken.flushed]), [[[], []]]);
   }
+});
+
+test('of the surfaces talking in one chat, the one the person was heard at as their words settled sends them and speaks the reply, though they walk on', async () => {
+  const kitchen = new Fakes();
+  const lounge = new Fakes();
+  const both = [kitchen, lounge];
+  for (const surface of both) await surface.realtime.start();
+  assert.deepEqual(kitchen.asked, { language: 'en-US', conversation: 'chat:7' });
+  const hereIs = (surface: Fakes): void => { for (const each of both) each.say({ kind: 'heard-here', here: each === surface }); };
+  const all = (...events: LiveTranscriptionEvent[]): void => { for (const each of both) each.say(...events); };
+  const agent = (...events: TranscriptEvent[]): void => { for (const each of both) each.agent(...events); };
+  hereIs(kitchen);
+  all({ kind: 'speech-started', atMs: 0 }, { kind: 'partial', utteranceId: 'u', text: 'what is' });
+  assert.equal(lounge.realtime.state().heard, 'what is', 'the words show on both');
+  hereIs(lounge);
+  all(final('What is left to do?'), { kind: 'speech-ended', atMs: 10 });
+  hereIs(kitchen);
+  await tick(20);
+  assert.deepEqual([kitchen.sent, lounge.sent], [[], ['What is left to do?']]);
+  assert.deepEqual([kitchen.phase, kitchen.realtime.state().heard, lounge.phase], ['listening', '', 'waiting']);
+  agent(turnStart('What is left to do?'), text('a', 'Two tests. '), done());
+  await tick(5);
+  assert.deepEqual([kitchen.utterances.length, lounge.utterances.map(({ written }) => written.join('').trim())], [0, ['Two tests.']]);
+
+  agent(turnStart('typed on a phone'), text('b', 'Done. '), done());
+  await tick(5);
+  assert.deepEqual([kitchen.utterances.length, lounge.utterances.length], [1, 1], 'a reply to what nobody said aloud is spoken where the person was last heard');
+
+  all({ kind: 'speech-started', atMs: 900 }, final('Run them.', 1000), { kind: 'speech-ended', atMs: 1000 });
+  await tick(20);
+  assert.deepEqual([kitchen.sent, lounge.sent.length], [['Run them.'], 1]);
+  kitchen.realtime.stop();
+  assert.deepEqual([kitchen.phase, lounge.phase], ['off', 'listening'], 'stopping one leaves the other');
+});
+
+test('words that could not be sent leave the next reply to the surface the person is at', async () => {
+  const fakes = new Fakes();
+  await fakes.realtime.start();
+  fakes.sendAnswer = { ok: false, message: 'The Host is unreachable.', retriable: true };
+  fakes.say({ kind: 'speech-started', atMs: 0 }, final('Hello.'), { kind: 'speech-ended', atMs: 10 }, { kind: 'heard-here', here: false });
+  await tick(20);
+  assert.equal(fakes.realtime.state().problem, 'The Host is unreachable.');
+  fakes.agent(turnStart('typed'), text('a', 'Hi. '), done());
+  await tick(5);
+  assert.equal(fakes.utterances.length, 0);
 });

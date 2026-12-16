@@ -132,6 +132,10 @@ them.
   spelled out as it is read, and put what is long or visual in a file. A typed
   turn carries nothing, so leaving real time needs no word. See
   [What the agent is told](#what-the-agent-is-told).
+- Press it on as many surfaces as you like. They are then one conversation:
+  what you say is heard by whichever surface you are nearest, shows on all of
+  them and is sent once, and the reply is spoken where you were. Talking again
+  anywhere stops it. Pressing the button again stops that surface alone.
 - Each turn's reply is spoken as it streams, word by word, as one
   interruptible utterance: code blocks, tables and markdown marks are not
   said, a link is said by its words. Thoughts and tool calls are not spoken.

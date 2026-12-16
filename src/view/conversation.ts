@@ -172,6 +172,7 @@ export class Conversation {
       transcription: host.speech.transcription,
       synthesis: host.speech.synthesis,
       language: host.language,
+      conversation: `chat:${handle.key}`,
       t: host.t,
       send: (text) => this.sendSpoken(text),
       changed: (state) => this.drawRealtime(state),

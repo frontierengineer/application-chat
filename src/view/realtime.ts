@@ -17,6 +17,8 @@ export interface RealtimeHost {
   readonly transcription: SpeechTranscription;
   readonly synthesis: SpeechSynthesis;
   readonly language: string;
+  // What every surface talking in this chat calls its conversation, so that they hear as one.
+  readonly conversation: string;
   // Sends what the person said as the next prompt, cancelling the agent's running turn first.
   send(text: string): Promise<Result<unknown>>;
   changed(state: RealtimeState): void;
@@ -35,6 +37,9 @@ export const QUIET_MS = 700;
 // A chat spoken in both directions. Each settled phrase the person says is sent as a prompt; each turn's reply
 // is spoken as it streams. Speaking over the reply pauses it at once, as the platform does, and once the person's
 // words settle the agent's turn is cancelled and they are sent: what was left of the reply is never spoken.
+//
+// Several surfaces may talk in one chat. Each hears the same words, wherever the person said them; the surface they were
+// heard at sends them, and speaks the reply to them even if the person has walked on.
 export class Realtime {
   private phase: RealtimePhase = 'off';
   private problem: string | null = null;
@@ -47,6 +52,11 @@ export class Realtime {
   private generation = 0;
   private turn: SpokenTurn | null = null;
   private replyExpected = false;
+  private here = true;
+  private heardHere = true;
+  // Who speaks the next reply: the surface that sent what it answers, or, of one nobody said aloud, the one the person
+  // was last heard at.
+  private replyIs: 'mine' | 'elsewhere' | 'unsaid' = 'unsaid';
 
   private readonly host: RealtimeHost;
   private readonly settleMs: number;
@@ -70,8 +80,11 @@ export class Realtime {
     if (this.on) return;
     const generation = ++this.generation;
     this.problem = null;
+    this.here = true;
+    this.heardHere = true;
+    this.replyIs = 'unsaid';
     this.set('starting');
-    const live = await this.host.transcription.live({ language: this.host.language }, (event) => {
+    const live = await this.host.transcription.live({ language: this.host.language, conversation: this.host.conversation }, (event) => {
       if (generation === this.generation) this.heard(event);
     });
     if (generation !== this.generation) {
@@ -109,9 +122,11 @@ export class Realtime {
     if (!this.on) return;
     if (event.type === 'turn_start') {
       this.turn?.silence();
-      this.turn = new SpokenTurn(this.host, this.quietMs, (event) => this.uttered(event));
+      const speaks = this.replyIs === 'mine' || (this.replyIs === 'unsaid' && this.here);
+      this.replyIs = 'unsaid';
+      this.turn = speaks ? new SpokenTurn(this.host, this.quietMs, (event) => this.uttered(event)) : null;
       this.replyExpected = false;
-      if (!this.speaking) this.set('waiting');
+      if (!this.speaking) this.set(speaks ? 'waiting' : 'listening');
     } else if (event.type === 'text' && this.turn !== null) {
       this.turn.text(event.id, event.delta, event.partial ? null : event.text);
     } else if (event.type === 'done' && this.turn !== null) {
@@ -124,7 +139,9 @@ export class Realtime {
   }
 
   private heard(event: LiveTranscriptionEvent): void {
-    if (event.kind === 'speech-started') {
+    if (event.kind === 'heard-here') {
+      this.here = event.here;
+    } else if (event.kind === 'speech-started') {
       clearTimeout(this.settleTimer);
       this.speaking = true;
       this.startedAt = event.atMs;
@@ -134,7 +151,10 @@ export class Realtime {
       this.changed();
     } else if (event.kind === 'final') {
       this.partial = '';
-      if (worthSaying(event.text)) this.committed = `${this.committed} ${event.text.trim()}`.trim();
+      if (worthSaying(event.text)) {
+        this.committed = `${this.committed} ${event.text.trim()}`.trim();
+        this.heardHere = this.here;
+      }
       // The person went on speaking before these words were settled, so they go with what is being said now.
       if (this.speaking && event.endMs <= this.startedAt) {
         this.changed();
@@ -175,6 +195,8 @@ export class Realtime {
     this.partial = '';
     this.turn?.silence();
     this.turn = null;
+    this.replyIs = this.heardHere ? 'mine' : 'elsewhere';
+    if (!this.heardHere) return this.set('listening');
     this.replyExpected = true;
     this.set('waiting');
     const generation = this.generation;
@@ -182,6 +204,7 @@ export class Realtime {
     if (generation !== this.generation) return;
     if (!sent.ok) {
       this.replyExpected = false;
+      this.replyIs = 'unsaid';
       this.problem = sent.message;
       this.set('listening');
     }
