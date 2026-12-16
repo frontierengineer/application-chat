@@ -110,6 +110,7 @@
       {
         "id": "chats-and-chat",
         "title": "Chats + Conversation",
+        "icon": "chat",
         "description": "Your chats beside the ones you have open: pick one in Chats and it opens as a tab of the Chat target, or comes forward where it is already open.",
         "layout": { "split": "across", "children": [{ "stack": ["chats"] }, { "target": "Chat", "mode": "multi" }], "shares": [1, 2.4] }
       }
