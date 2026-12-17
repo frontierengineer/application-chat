@@ -462,7 +462,6 @@ export class FakeInstallation {
         onChanged: () => ({ unsubscribe() {} }),
       },
       agentDefinitions: { async list() { return ok([{ id: 'default', title: 'Default' }, { id: 'reviewer', title: 'Reviewer' }]); } },
-      personas: { async list() { return ok([{ id: 'calm', title: 'Calm', content: 'Be calm.' }]); } },
       methods: {
         async call(applicationId: string, methodId: string, input: Record<string, unknown>) {
           installation.calls.push({ method: methodId, input });

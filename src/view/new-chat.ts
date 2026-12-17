@@ -3,7 +3,6 @@ import type {
   AvailableModelVersion,
   Field,
   FieldValues,
-  PersonaSummary,
   Runtime,
   SurfaceContext,
   Worker,
@@ -36,7 +35,6 @@ interface Data {
   workers: Worker[];
   workspaces: Workspace[];
   definitions: AgentDefinitionSummary[];
-  personas: PersonaSummary[];
 }
 
 function settingInput(field: Field, value: string | number | boolean | undefined): HTMLElement {
@@ -85,7 +83,7 @@ export class NewChatForm {
   readonly element: HTMLElement;
   private readonly body: HTMLElement;
   private readonly host: NewChatHost;
-  private data: Data = { runtimes: [], workers: [], workspaces: [], definitions: [], personas: [] };
+  private data: Data = { runtimes: [], workers: [], workspaces: [], definitions: [] };
   private runtimeId = '';
   private workerId = '';
   private modelId = '';
@@ -105,9 +103,7 @@ export class NewChatForm {
   private readonly existingWorkspace = h('select', { name: 'workspace' });
   private readonly goneNote = h('div', { class: 'message', 'data-tone': 'warning', role: 'status' });
   private readonly definition = h('select', { name: 'agentDefinition' });
-  private readonly persona = h('select', { name: 'persona' });
   private readonly definitionField: HTMLElement;
-  private readonly personaField: HTMLElement;
   private readonly existingField: HTMLElement;
 
   constructor(host: NewChatHost) {
@@ -118,7 +114,6 @@ export class NewChatForm {
     this.start.textContent = t('new.start');
     say(this.start, t('new.start'), t('info.start'));
     this.definitionField = searchable(this.definition, t('new.find'), t('new.no_match'));
-    this.personaField = searchable(this.persona, t('new.find'), t('new.no_match'));
     this.existingField = searchable(this.existingWorkspace, t('new.find'), t('new.no_match'));
     this.existingWorkspace.addEventListener('change', () => this.drawGone());
     this.options.append(h('summary', info(t('new.options'), t('info.options')), h('strong', {}, t('new.options')), this.summaryText), this.optionsBody, this.workspaceBody);
@@ -161,19 +156,17 @@ export class NewChatForm {
 
   async load(): Promise<void> {
     const context = this.host.context;
-    const [runtimes, workers, workspaces, definitions, personas] = await Promise.all([
+    const [runtimes, workers, workspaces, definitions] = await Promise.all([
       context.runtimes.list(),
       context.workers.list(),
       context.workspaces.list(),
       context.agentDefinitions.list(),
-      context.personas.list(),
     ]);
     this.data = {
       runtimes: runtimes.ok ? runtimes.value : [],
       workers: workers.ok ? workers.value : [],
       workspaces: workspaces.ok ? workspaces.value : [],
       definitions: definitions.ok ? definitions.value : [],
-      personas: personas.ok ? personas.value : [],
     };
     if (runtimes.ok) this.host.runtimesListed(runtimes.value);
     const failed = [runtimes, workers].find((answer) => !answer.ok);
@@ -285,16 +278,12 @@ export class NewChatForm {
     this.definition.replaceChildren(
       h('option', { value: '' }, t('new.default_definition')),
       ...this.data.definitions.filter((entry) => entry.id !== 'default').map((entry) => h('option', { value: entry.id }, entry.title)));
-    this.persona.replaceChildren(
-      h('option', { value: '' }, t('new.no_persona')),
-      ...this.data.personas.map((entry) => h('option', { value: entry.id }, entry.title)));
     this.optionsBody.replaceChildren(
       field(t('new.runtime'), runtimeSelect, t('info.runtime')),
       field(t('new.worker'), workerSelect, t('info.worker')),
       field(t('new.model'), searchable(modelSelect, t('new.find_model'), t('new.no_model')), t('info.model'), groups.length === 0 ? t('new.no_models') : null),
       ...settingFields,
       field(t('new.definition'), this.definitionField, t('info.definition')),
-      field(t('new.persona'), this.personaField, t('info.persona')),
       field(t('new.title'), this.title, t('info.title')),
     );
     this.drawWorkspace();
@@ -386,7 +375,6 @@ export class NewChatForm {
     if (this.title.value.trim() !== '') input.title = this.title.value.trim();
     if (this.modelId !== '') input.model = { modelId: this.modelId, settings: this.settings };
     if (this.definition.value !== '') input.agentDefinitionId = this.definition.value;
-    if (this.persona.value !== '') input.personaId = this.persona.value;
     if (this.workspaceMode === 'existing' && this.existingWorkspace.value !== '') input.workspace = { workspaceId: this.existingWorkspace.value };
     this.busy = true;
     this.problem.textContent = '';

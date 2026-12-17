@@ -162,7 +162,6 @@ function releaseFailed<F extends Failure | Unavailable>(context: MethodCallConte
 async function startSession(context: MethodCallContext, chat: ChatRecord, revision: string): Promise<Answer<{ chat: ChatRecord; session: Session }>> {
   const options = sessionOptions(chat);
   if (chat.agentSessionId) options.agentSessionId = chat.agentSessionId;
-  else if (chat.personaId) options.personaId = chat.personaId;
   const created = await context.sessions.create(options);
   if (!created.ok) return createFailed(context, created);
   const next: ChatRecord = {
@@ -323,8 +322,6 @@ export async function createChat(context: MethodCallContext, input: Record<strin
   if (title === null) return bad(context, 'title', 'error.title_text');
   const agentDefinitionId = optionalString(input, 'agentDefinitionId');
   if (agentDefinitionId === null) return bad(context, 'agentDefinitionId', 'error.id_text');
-  const personaId = optionalString(input, 'personaId');
-  if (personaId === null) return bad(context, 'personaId', 'error.id_text');
   const model = readModel(input.model);
   if (model === null) return bad(context, 'model', 'error.model_shape');
   const workspace = readWorkspace(input.workspace);
@@ -354,7 +351,6 @@ export async function createChat(context: MethodCallContext, input: Record<strin
     workspace: chatWorkspace,
     model: model ?? null,
     agentDefinitionId: agentDefinitionId ?? null,
-    personaId: personaId ?? null,
     sessionId: null,
     agentSessionId: null,
     createdAt: Date.now(),
@@ -388,7 +384,6 @@ async function firstStart(
   prompt: ChatPrompt | undefined,
 ): Promise<Answer<{ sessionId: string; turn: { turnId: string; queued: boolean } | null }>> {
   const options = sessionOptions(chat);
-  if (chat.personaId) options.personaId = chat.personaId;
   const created = await context.sessions.create(options);
   if (!created.ok) return startFailed(context, chat.id, await createFailed(context, created));
   const session = created.value;

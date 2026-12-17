@@ -57,7 +57,7 @@ named Chat, which starts empty.
 - **Starting a chat** takes one prompt. Chat picks a runtime that is ready on a
   connected worker, remembering the last choice on each surface. Options choose
   the runtime and worker, the model and its settings (such as effort), an agent
-  definition, a persona, a title, and a workspace: none, or one of the
+  definition, a title, and a workspace: none, or one of the
   workspaces on that worker, each shown with its free slots. A full workspace
   is shown but cannot be chosen; set workspaces up in the Workspaces view. The
   chat's session takes a free slot of it, and every session the chat starts
@@ -91,8 +91,8 @@ named Chat, which starts empty.
 - **Runtime, model and mode** sit in the composer's bar; the model and mode
   change during a session where the agent allows it. The model picker is the
   Design System's `frontier-combobox`: typing "deepseek flash" shows every
-  DeepSeek Flash model. So are the new chat form's model, agent definition,
-  persona and workspace pickers.
+  DeepSeek Flash model. So are the new chat form's model, agent definition
+  and workspace pickers.
 - **Attachments**: images, audio and files go with a prompt when the agent
   takes them. Text files go inline when it takes no embedded files. Anything
   the agent does not take is named, and nothing is sent.

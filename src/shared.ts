@@ -15,7 +15,6 @@ export interface ChatRecord {
   workspace: ChatWorkspace | null;
   model: RuntimeModelSelection | null;
   agentDefinitionId: string | null;
-  personaId: string | null;
   sessionId: string | null;
   agentSessionId: string | null;
   createdAt: number;
@@ -59,7 +58,6 @@ export interface CreateChatInput {
   title?: string;
   model?: RuntimeModelSelection;
   agentDefinitionId?: string;
-  personaId?: string;
   workspace?: WorkspaceChoice;
   prompt?: ChatPrompt;
   // false answers once the chat is recorded and starts its agent in the background.

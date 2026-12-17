@@ -950,7 +950,7 @@ const recorded = (page: Page, chatId: string) => page.evaluate<{ usage?: { conte
 
 // A chat as Frontier finds it when it starts again: its record alone, its agent not running.
 const released = (id: string, extra: Record<string, unknown>) => `window.installation.store.seed('chats/${id}', ${JSON.stringify({
-  id, title: `Chat ${id}`, runtimeId: 'github.com/frontierengineer/application-claude-code', workerId: 'w1', workspace: null, model: null, agentDefinitionId: null, personaId: null,
+  id, title: `Chat ${id}`, runtimeId: 'github.com/frontierengineer/application-claude-code', workerId: 'w1', workspace: null, model: null, agentDefinitionId: null,
   sessionId: null, agentSessionId: `agent-${id}`, createdAt: 1, lastPromptAt: 2, releasedAt: 3, ...extra,
 })});`;
 
