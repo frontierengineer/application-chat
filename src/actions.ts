@@ -1,6 +1,6 @@
 import type { ActionContext, Failure, OpenRequest, OptionSourceContext, SelectChoice, Unavailable } from '../../application';
 import { openInChat, requestFor, requestForNew } from './link.ts';
-import { type ChatRecord, type CreateChatOutput, applicationId, chatKey } from './shared.ts';
+import { type ChatRecord, type CreateChatOutput, applicationId, chatKey, projectLabel } from './shared.ts';
 import { failure, text } from './text.ts';
 
 // Where nothing can open, such as a Deck with no Target, the answer says why.
@@ -74,7 +74,7 @@ export async function listChatChoices(context: OptionSourceContext): Promise<rea
   }
   return chats
     .sort((a, b) => (b.lastPromptAt ?? b.createdAt) - (a.lastPromptAt ?? a.createdAt))
-    .map((chat) => ({ value: chat.id, label: chat.title, description: chat.releasedAt ? text(context, 'state.released') : chat.workspace?.title ?? text(context, 'conversation.no_workspace') }));
+    .map((chat) => ({ value: chat.id, label: chat.title, description: chat.releasedAt ? text(context, 'state.released') : projectLabel(chat.project) ?? text(context, 'conversation.no_project') }));
 }
 
 // The sessions a Chat panel can be set to open on: every public one, newest first, named by the chat that runs

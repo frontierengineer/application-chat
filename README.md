@@ -13,8 +13,8 @@ itself in a target, the area of a deck a person marks for what opens. **Chat**
 shows one chat, its conversation and composer; it needs a keyboard and at
 least 320 by 360 pixels, so a phone with a keyboard shows it. **Compact chat**
 shows the list or one chat, with targets sized for a finger; it fits 320 by
-400 and works by touch. **File** shows a file of a chat's workspace,
-read-only; it fits 240 by 160 and works by touch.
+400 and works by touch. **File** shows a file of the directory a chat works
+in, read-only; it fits 240 by 160 and works by touch.
 
 A chat pressed in Chats opens in a target of the same deck, keyed by the
 chat's id and titled with its name. In a multi target it is a tab: the tab
@@ -42,14 +42,15 @@ a target of the deck shown, and say why where it has none.
 A file the agent named in a chat's conversation, a tool's location, an
 edit's file or an attachment, opens when pressed in the File panel, in a
 target of the same deck, beside the chat. It is keyed by the chat's session
-and the file's path in its workspace, and named by that path, so pressing the
-same file again brings its tab forward and moves it to the line pressed. The
-path the agent named, absolute on its worker, is read through the session's
-workspace, which answers it by its path there. The file shows read-only at
-the line named, with a Reload that reads it again. A file outside the
-workspace, a chat with no workspace, a file that is not text and one cut at
-its first mebibyte are each said in the panel; a released chat says, in the
-conversation, to resume it first.
+and the file's path in the directory the session works in, its worktree or its
+folder of its own, and named by that path, so pressing the same file again
+brings its tab forward and moves it to the line pressed. The path the agent
+named, absolute on its worker, is read through the session's files, which
+answer it by its path in that directory. The file shows read-only at the line
+named, with a Reload that reads it again. A released chat's files are read
+through the session it last ran on, which keeps them. A file outside the
+session's directory, a file that is not text, one cut at its first mebibyte
+and a session that was deleted are each said in the panel.
 
 The **Chats + Conversation** deck preset places Chats beside a multi target
 named Chat, which starts empty.
@@ -57,17 +58,21 @@ named Chat, which starts empty.
 - **Starting a chat** takes one prompt. Chat picks a runtime that is ready on a
   connected worker, remembering the last choice on each surface. Options choose
   the runtime and worker, the model and its settings (such as effort), an agent
-  definition, a title, and a workspace: none, or one of the
-  workspaces on that worker, each shown with its free slots. A full workspace
-  is shown but cannot be chosen; set workspaces up in the Workspaces view. The
-  chat's session takes a free slot of it, and every session the chat starts
-  works under the same work name, `chat-<chat id>`, so a git workspace keeps
-  the chat on one branch. When the runtime is not ready on the worker the form
-  says why, in the runtime's words, and it names each held slot of the chosen
-  workspace that its session cannot work in, with why. A chat that cannot
-  start names the chats and sessions holding every slot of a full workspace,
-  the session that already has the chat's work there, or a session kept
-  holding its slot after its agent did not open, for the person to release.
+  definition, a title, and a project: none, the chat then working in a folder
+  of its own, or one of the projects on that worker, added in the Projects
+  view. In a project the chat works in a new worktree, on a branch named from
+  the work name the form asks for, which Frontier makes fit for a branch and
+  names itself, such as `carve-lantern`, when it is left empty; or it shares a
+  workspace of the project already there, its own checkout or another
+  session's worktree, on that workspace's branch. A project or workspace that
+  cannot be worked in now is shown with why and cannot be chosen. Every
+  session the chat starts afterwards works in the same place: one resuming
+  its conversation where that conversation began, and otherwise in the
+  chat's workspace, never a new one. When the runtime is not ready on the
+  worker the form says why, in the runtime's words. A chat that cannot start
+  says why in Frontier's words, and names a session kept after its agent did
+  not open and the worktree made for it could not be removed, for the person
+  to release and delete.
 - **A turn streams** as it runs, drawn by the Design System's
   `frontier-transcript`, the same as in every Application: the prompt as a
   bubble at the end of the line, the agent's words as Markdown with its code
@@ -92,15 +97,15 @@ named Chat, which starts empty.
   change during a session where the agent allows it. The model picker is the
   Design System's `frontier-combobox`: typing "deepseek flash" shows every
   DeepSeek Flash model. So are the new chat form's model, agent definition
-  and workspace pickers.
+  and project pickers.
 - **Attachments**: images, audio and files go with a prompt when the agent
   takes them. Text files go inline when it takes no embedded files. Anything
   the agent does not take is named, and nothing is sent.
-- **Release** stops the agent and frees the workspace slot, keeping the
-  conversation and the work there. The next prompt, or Resume, continues it on
-  a fresh session in a free slot of the same workspace.
-  A release whose work the workspace did not keep says so: the chat's session
-  still holds its slot, and releasing again is how to free it.
+- **Release** stops the agent, keeping the conversation and the files where
+  it worked: the released session keeps its worktree or folder until it is
+  deleted. The next prompt, or Resume, continues it on a fresh session in the
+  same place. Removing a chat releases it and leaves its sessions to be
+  deleted by the person, as deleting one may discard work nothing else keeps.
 - **Other sessions**, such as an agent's sub-agents, are listed too, to watch
   and prompt.
 
@@ -177,10 +182,10 @@ Agents and other Applications call them too.
 
 | Method | What it does |
 | --- | --- |
-| `create-chat` | Starts a chat on a runtime and worker, optionally in a workspace and on an id the caller chose, and sends its first prompt. |
+| `create-chat` | Starts a chat on a runtime and worker, in a new worktree of a project, a workspace of one shared, or a folder of its own, optionally on an id the caller chose, and sends its first prompt. |
 | `prompt-chat` | Sends a prompt, resuming a released chat first; `spoken` says the person said it in real time. |
 | `resume-chat` | Starts a released chat again on a fresh session. |
-| `release-chat` | Stops a chat's agent and frees its slot, keeping the conversation. |
+| `release-chat` | Stops a chat's agent, keeping the conversation and the files where it worked. |
 | `remove-chat` | Releases a chat and removes it from Chat. |
 | `list-chats` | Every chat, most recently prompted first. |
 

@@ -3,10 +3,11 @@ import type {
   AvailableModelVersion,
   Field,
   FieldValues,
+  Project,
+  ProjectWorkspace,
   Runtime,
   SurfaceContext,
   Worker,
-  Workspace,
 } from '../../../application';
 import { type CreateChatInput, type CreateChatOutput, applicationId } from '../shared.ts';
 import { ds, fill, h, icon, info, say } from './dom.ts';
@@ -33,7 +34,7 @@ export interface NewChatHost extends ViewEnvironment {
 interface Data {
   runtimes: Runtime[];
   workers: Worker[];
-  workspaces: Workspace[];
+  projects: Project[];
   definitions: AgentDefinitionSummary[];
 }
 
@@ -83,12 +84,12 @@ export class NewChatForm {
   readonly element: HTMLElement;
   private readonly body: HTMLElement;
   private readonly host: NewChatHost;
-  private data: Data = { runtimes: [], workers: [], workspaces: [], definitions: [] };
+  private data: Data = { runtimes: [], workers: [], projects: [], definitions: [] };
   private runtimeId = '';
   private workerId = '';
   private modelId = '';
   private settings: FieldValues = {};
-  private workspaceMode: 'none' | 'existing' = 'none';
+  private projectMode: 'none' | 'project' = 'none';
   private busy = false;
   private readonly prompt = h('textarea', { name: 'prompt', rows: '5' });
   private readonly title = h('input', { type: 'text', name: 'title' });
@@ -97,14 +98,16 @@ export class NewChatForm {
   private readonly summaryText = h('span', { class: 'summary-text' });
   private readonly options = h('details', { class: 'options' });
   private readonly optionsBody = h('div', { class: 'grid' });
-  private readonly workspaceBody = h('fieldset', {});
+  private readonly projectBody = h('fieldset', {});
   private readonly start = h('button', { type: 'submit', 'data-variant': 'primary' });
   private readonly form: HTMLFormElement;
-  private readonly existingWorkspace = h('select', { name: 'workspace' });
-  private readonly goneNote = h('div', { class: 'message', 'data-tone': 'warning', role: 'status' });
+  private readonly project = h('select', { name: 'project' });
+  // A new worktree of the project, as '', or the id of a workspace of it to share.
+  private readonly workspace = h('select', { name: 'workspace' });
+  private readonly workName = h('input', { type: 'text', name: 'workName', maxlength: '30', autocomplete: 'off', spellcheck: 'false' });
   private readonly definition = h('select', { name: 'agentDefinition' });
   private readonly definitionField: HTMLElement;
-  private readonly existingField: HTMLElement;
+  private readonly projectField: HTMLElement;
 
   constructor(host: NewChatHost) {
     this.host = host;
@@ -113,10 +116,15 @@ export class NewChatForm {
     this.title.placeholder = t('new.title_placeholder');
     this.start.textContent = t('new.start');
     say(this.start, t('new.start'), t('info.start'));
+    this.workName.placeholder = t('new.work_name_placeholder');
     this.definitionField = searchable(this.definition, t('new.find'), t('new.no_match'));
-    this.existingField = searchable(this.existingWorkspace, t('new.find'), t('new.no_match'));
-    this.existingWorkspace.addEventListener('change', () => this.drawGone());
-    this.options.append(h('summary', info(t('new.options'), t('info.options')), h('strong', {}, t('new.options')), this.summaryText), this.optionsBody, this.workspaceBody);
+    this.projectField = searchable(this.project, t('new.find'), t('new.no_match'));
+    this.project.addEventListener('change', () => {
+      this.workspace.value = '';
+      this.draw();
+    });
+    this.workspace.addEventListener('change', () => this.draw());
+    this.options.append(h('summary', info(t('new.options'), t('info.options')), h('strong', {}, t('new.options')), this.summaryText), this.optionsBody, this.projectBody);
     this.form = h('form', { 'aria-labelledby': 'new-chat-heading' },
       h('h2', { id: 'new-chat-heading' }, t('new.heading')),
       h('p', { class: 'lead' }, t('new.lead')),
@@ -156,16 +164,16 @@ export class NewChatForm {
 
   async load(): Promise<void> {
     const context = this.host.context;
-    const [runtimes, workers, workspaces, definitions] = await Promise.all([
+    const [runtimes, workers, projects, definitions] = await Promise.all([
       context.runtimes.list(),
       context.workers.list(),
-      context.workspaces.list(),
+      context.projects.list(),
       context.agentDefinitions.list(),
     ]);
     this.data = {
       runtimes: runtimes.ok ? runtimes.value : [],
       workers: workers.ok ? workers.value : [],
-      workspaces: workspaces.ok ? workspaces.value : [],
+      projects: projects.ok ? projects.value : [],
       definitions: definitions.ok ? definitions.value : [],
     };
     if (runtimes.ok) this.host.runtimesListed(runtimes.value);
@@ -286,7 +294,7 @@ export class NewChatForm {
       field(t('new.definition'), this.definitionField, t('info.definition')),
       field(t('new.title'), this.title, t('info.title')),
     );
-    this.drawWorkspace();
+    this.drawProject();
     const ready = report?.ready ?? false;
     this.readiness.replaceChildren();
     if (runtime && worker && !worker.isConnected()) {
@@ -301,65 +309,76 @@ export class NewChatForm {
       runtime: runtime?.title ?? '',
       worker: worker?.title() ?? '',
       model: version?.label ?? t('new.default_model'),
-      workspace: this.workspaceMode === 'none' ? t('new.no_workspace') : this.data.workspaces.find((workspace) => workspace.id === this.existingWorkspace.value)?.name ?? t('new.existing_workspace'),
+      project: this.projectSummary(),
     });
     this.start.disabled = this.busy || !ready || !worker?.isConnected();
     this.start.setAttribute('aria-busy', String(this.busy));
   }
 
-  // A workspace on the chosen worker, with its free slots: none of a full one, which is shown but cannot be chosen,
-  // and no limit for one whose sessions each take a slot of their own.
-  private slotsText(workspace: Workspace): { text: string; takes: boolean } {
-    const t = this.host.t;
-    const problem = workspace.problem();
-    if (problem !== null) return { text: problem, takes: false };
-    const total = workspace.slotCount();
-    if (total === null) return { text: t('new.slots_unbounded'), takes: true };
-    const free = workspace.slots().filter((slot) => slot.sessionId === null).length;
-    return free === 0 ? { text: t('new.slots_full', { total }), takes: false } : { text: t('new.slots_free', { free, total }), takes: true };
+  // The project chosen, and the workspace of it chosen, when the chat is to work in a project.
+  private chosenProject(): Project | null {
+    if (this.projectMode !== 'project') return null;
+    return this.data.projects.find((project) => project.id === this.project.value && project.workerId === this.workerId) ?? null;
   }
 
-  private drawWorkspace(): void {
+  private chosenWorkspace(): ProjectWorkspace | null {
+    return this.chosenProject()?.workspaces.find((workspace) => workspace.id === this.workspace.value) ?? null;
+  }
+
+  private projectSummary(): string {
     const t = this.host.t;
-    const workspaces = this.data.workspaces.filter((workspace) => workspace.workerId === this.workerId);
-    const chosen = this.existingWorkspace.value;
-    this.existingWorkspace.replaceChildren(...workspaces.map((workspace) => {
-      const slots = this.slotsText(workspace);
-      return h('option', { value: workspace.id, disabled: !slots.takes, selected: workspace.id === chosen }, `${workspace.name} · ${slots.text}`);
-    }));
-    const takes = workspaces.filter((workspace) => this.slotsText(workspace).takes);
-    if (this.existingWorkspace.selectedOptions[0]?.disabled && takes[0]) this.existingWorkspace.value = takes[0].id;
-    const radio = (mode: 'none' | 'existing', label: string, disabled: boolean) => {
-      const input = h('input', { type: 'radio', name: 'workspaceMode', value: mode, checked: this.workspaceMode === mode, disabled });
+    const project = this.chosenProject();
+    if (project === null) return t('new.no_project');
+    const workspace = this.chosenWorkspace();
+    if (workspace === null) return t('new.summary_new_worktree', { project: project.name });
+    return `${project.name} · ${workspace.branch ?? t('new.checkout')}`;
+  }
+
+  // A project, or a workspace of one, that cannot be worked in now is shown with why, and cannot be chosen.
+  private static option(value: string, label: string, problem: string | null, selected: boolean): HTMLElement {
+    return h('option', { value, disabled: problem !== null, selected }, problem === null ? label : `${label} · ${problem}`);
+  }
+
+  // Where the agent works: in a folder of its own, or in a project on the chosen worker, in a new worktree on a branch
+  // named from the work name, or in a workspace of the project already there, shared.
+  private drawProject(): void {
+    const t = this.host.t;
+    const projects = this.data.projects.filter((project) => project.workerId === this.workerId);
+    const chosen = this.project.value;
+    this.project.replaceChildren(...projects.map((project) => NewChatForm.option(project.id, project.name, project.problem, project.id === chosen)));
+    const usable = projects.filter((project) => project.problem === null);
+    if (!usable.some((project) => project.id === this.project.value) && usable[0]) this.project.value = usable[0].id;
+    if (this.projectMode === 'project' && usable.length === 0) this.projectMode = 'none';
+    const project = usable.find((entry) => entry.id === this.project.value) ?? null;
+    const shared = this.workspace.value;
+    this.workspace.replaceChildren(
+      h('option', { value: '', selected: shared === '' }, t('new.new_worktree')),
+      ...(project?.workspaces ?? []).map((workspace) => NewChatForm.option(workspace.id, workspace.branch ?? t('new.checkout'), workspace.problem, workspace.id === shared)),
+    );
+    if (this.workspace.selectedOptions[0]?.disabled !== false) this.workspace.value = '';
+    const radio = (mode: 'none' | 'project', label: string, disabled: boolean) => {
+      const input = h('input', { type: 'radio', name: 'projectMode', value: mode, checked: this.projectMode === mode, disabled });
       input.addEventListener('change', () => {
-        this.workspaceMode = mode;
+        this.projectMode = mode;
         this.draw();
       });
       return h('label', {}, input, ` ${label}`);
     };
-    if (this.workspaceMode === 'existing' && workspaces.length === 0) this.workspaceMode = 'none';
-    // A worker with no workspace says so behind a question mark beside the legend, not in a line of its own.
-    const question = workspaces.length === 0 ? about('workspace-mode', t('new.no_workspaces'), t('new.about_workspace')) : null;
-    const choices = ds('frontier-row', { wrap: true, gap: '4', role: 'radiogroup', 'aria-labelledby': 'workspace-legend', 'aria-describedby': question?.popover.id, ...info(t('new.workspace'), t('info.workspace_mode')) },
-      radio('none', t('new.no_workspace'), false),
-      radio('existing', t('new.existing_workspace'), workspaces.length === 0),
+    // A worker with no project says so behind a question mark beside the legend, not in a line of its own.
+    const question = usable.length === 0 ? about('project-mode', t('new.no_projects'), t('new.about_project')) : null;
+    const choices = ds('frontier-row', { wrap: true, gap: '4', role: 'radiogroup', 'aria-labelledby': 'project-legend', 'aria-describedby': question?.popover.id, ...info(t('new.project'), t('info.project_mode')) },
+      radio('none', t('new.no_project'), false),
+      radio('project', t('new.a_project'), usable.length === 0),
     );
-    fill(this.workspaceBody,
-      h('legend', { id: 'workspace-legend' }, h('span', { class: 'field-label' }, t('new.workspace'), question?.button, question?.popover)),
+    const inProject = this.projectMode === 'project';
+    const fresh = inProject && this.workspace.value === '';
+    fill(this.projectBody,
+      h('legend', { id: 'project-legend' }, h('span', { class: 'field-label' }, t('new.project'), question?.button, question?.popover)),
       choices,
-      this.workspaceMode === 'existing' ? field(t('new.workspace'), this.existingField, t('info.existing_workspace')) : null,
-      this.workspaceMode === 'existing' ? this.goneNote : null,
+      inProject ? field(t('new.project'), this.projectField, t('info.project')) : null,
+      inProject ? field(t('new.project_workspace'), this.workspace, t('info.project_workspace')) : null,
+      fresh ? field(t('new.work_name'), this.workName, t('info.work_name'), t('new.work_name_help')) : null,
     );
-    this.drawGone();
-  }
-
-  // The chosen workspace's held slots its sessions cannot work in, each with why, as Frontier says it.
-  private drawGone(): void {
-    const t = this.host.t;
-    const workspace = this.data.workspaces.find((entry) => entry.id === this.existingWorkspace.value);
-    const gone = (workspace?.slots() ?? []).filter((slot) => slot.sessionId !== null && slot.goneReason !== null);
-    this.goneNote.replaceChildren(...gone.map((slot) => h('p', {}, t('new.slot_gone', { session: slot.sessionId ?? '', reason: slot.goneReason ?? '' }))));
-    this.goneNote.hidden = gone.length === 0;
   }
 
   private async submit(): Promise<void> {
@@ -375,7 +394,13 @@ export class NewChatForm {
     if (this.title.value.trim() !== '') input.title = this.title.value.trim();
     if (this.modelId !== '') input.model = { modelId: this.modelId, settings: this.settings };
     if (this.definition.value !== '') input.agentDefinitionId = this.definition.value;
-    if (this.workspaceMode === 'existing' && this.existingWorkspace.value !== '') input.workspace = { workspaceId: this.existingWorkspace.value };
+    const project = this.chosenProject();
+    const workspace = this.chosenWorkspace();
+    if (workspace !== null) input.workspaceId = workspace.id;
+    else if (project !== null) {
+      input.projectId = project.id;
+      if (this.workName.value.trim() !== '') input.workName = this.workName.value.trim();
+    }
     this.busy = true;
     this.problem.textContent = '';
     this.draw();
@@ -385,6 +410,7 @@ export class NewChatForm {
       this.host.saveDefaults({ runtimeId: this.runtimeId, workerId: this.workerId });
       this.prompt.value = '';
       this.title.value = '';
+      this.workName.value = '';
       this.host.created(answer.value.chatId, prompt);
     } else {
       this.problem.textContent = answer.message;

@@ -95,6 +95,8 @@ export class Conversation {
   private subscriptions: Subscription[] = [];
   // undefined until the first bind, so a chat with no session yet is drawn too.
   private boundSessionId: string | null | undefined = undefined;
+  // The last session this view was bound to, which keeps its files once it is released.
+  private lastSession: Session | null = null;
   private replayUnavailable = false;
   // History answered unavailable once; a second answer with no turn running means the agent cannot replay.
   private replayDoubted = false;
@@ -314,6 +316,7 @@ export class Conversation {
     for (const subscription of this.subscriptions) subscription.unsubscribe();
     this.subscriptions = [];
     this.boundSessionId = session?.id ?? null;
+    if (session) this.lastSession = session;
     this.lastFinished = null;
     this.queued = null;
     if (!session) return;
@@ -738,9 +741,10 @@ export class Conversation {
     this.reportAction(this.host.t('failed.stop'), answer);
   }
 
-  // A released chat has no workspace to read until it resumes, so nothing opens.
+  // A released chat's files are read through the session it last ran on, which keeps them; only a chat this view has
+  // seen no session of has none to read through.
   private async openFile(path: string, line: number | null): Promise<void> {
-    const session = this.handle.session();
+    const session = this.handle.session() ?? this.lastSession;
     const opened = session === null ? failure(this.host.t('failed.file_released'), false) : await this.host.openFile(session, path, line);
     if (!opened.ok) this.reportAction(this.host.t('failed.file', { name: path.split('/').at(-1) || path }), opened);
   }

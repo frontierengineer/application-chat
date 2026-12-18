@@ -2,7 +2,7 @@ import type { AvailableModel, SurfaceContext, ToastInput } from '../../../applic
 import { registration as host } from '../../host.ts';
 import { registration as surface } from '../../surface.ts';
 import translations from '../../translations.json';
-import { type FakeSession, FakeInstallation } from '../fake-installation.ts';
+import { type FakeSession, FakeInstallation, fakeProject } from '../fake-installation.ts';
 
 const installation = new FakeInstallation();
 installation.clock = Date.now();
@@ -21,7 +21,12 @@ installation.workers.push({ id: 'w1', title: 'Laptop', connected: true }, { id: 
 installation.addRuntime('github.com/frontierengineer/application-claude-code', 'Claude Code', ['w1', 'w2'], models);
 installation.addRuntime('github.com/frontierengineer/application-opencode', 'OpenCode', ['w1']);
 installation.runtimes[1]!.reports.w2 = { ready: false, reason: 'OpenCode is not installed on this worker yet. It is installed automatically.', models: [] };
-installation.workspaces.push({ id: 'frontier', name: 'frontier', workerId: 'w1', slotCount: 8, holders: ['session-held'], gone: { 'session-held': 'Its worktree is gone from Laptop.' } }, { id: 'busy', name: 'busy', workerId: 'w1', slotCount: 1, holders: ['session-elsewhere'] });
+// On the Laptop, a project with its own checkout, a worktree another session works in and one gone from the disk, and a
+// project whose directory is gone.
+const frontier = fakeProject('frontier', 'w1', '/repo', ['fix-login', 'old-branch']);
+frontier.workspaces[1]!.sessionIds.push('session-elsewhere');
+frontier.workspaces[2]!.problem = 'Its directory is gone from Laptop.';
+installation.projects.push(frontier, { ...fakeProject('gone', 'w1', '/gone'), problem: 'Its directory is gone from Laptop.' });
 
 function live(): { session: FakeSession; turnId: string } | undefined {
   while (pending.length > 0 && pending[0]!.session.turn?.turnId !== pending[0]!.turnId) pending.shift();

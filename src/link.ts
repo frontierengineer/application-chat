@@ -79,8 +79,8 @@ export function onChatShown(context: PanelContext, handler: (target: Target | nu
   return context.panels.onChange((panels) => handler(pick(panels)));
 }
 
-// What a File panel shows: a file of a session's workspace, by its workspace-relative path, or by the path the agent
-// named where that is outside the workspace; and the line to show, or none.
+// What a File panel shows: a file of the directory a session works in, by its path relative to that directory, or by
+// the path the agent named where that is outside it; and the line to show, or none.
 export interface FileShown { sessionId: string; path: string; line: number | null }
 
 export function fileOfFields(values: PanelValues): FileShown | null {
@@ -105,20 +105,20 @@ export function requestForFile(file: FileShown): OpenRequest {
   return { key: key.length > MOST_KEY ? `${file.sessionId}:${tail(file.path, MOST_KEY - file.sessionId.length - 1)}` : key, values: { ...file }, title: fileTitle(file.path) };
 }
 
-// A path the agent named, as its workspace names it: its directory listed by the path given answers that directory's
-// workspace-relative path. Null where the session has no workspace or the path lies outside it.
-async function inWorkspace(session: Session, path: string): Promise<string | null> {
-  if (session.workspace === null) return null;
+// A path the agent named, as the session's files name it: its directory listed by the path given answers that
+// directory's path relative to the one the session works in, however the worker spells it. Null where the path lies
+// outside that directory, or the worker cannot say.
+async function inDirectory(session: Session, path: string): Promise<string | null> {
   const cut = path.lastIndexOf('/');
   const name = path.slice(cut + 1);
   if (name === '') return null;
-  const listed = await session.workspace.files.list({ path: cut < 0 ? '' : path.slice(0, cut) || '/' });
+  const listed = await session.files.list({ path: cut < 0 ? '' : path.slice(0, cut) || '/' });
   if (!listed.ok) return null;
   return listed.value.path === '' ? name : `${listed.value.path}/${name}`;
 }
 
 // From a Chat panel: opens a file the agent named in the File panel, in a Target of the Deck, beside the chat.
 export async function openFile(context: SurfaceContext, session: Session, path: string, line: number | null): Promise<Result<OpenedPanel>> {
-  const relative = await inWorkspace(session, path);
+  const relative = await inDirectory(session, path);
   return context.panels.open('file', requestForFile({ sessionId: session.id, path: relative ?? path, line }));
 }

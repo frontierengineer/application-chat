@@ -151,7 +151,7 @@ async function eventually(check: () => Promise<boolean>, what: string, attempts 
 test('a first chat starts from one prompt, streams its turn, queues, cancels, switches mode and model, attaches, releases and resumes', {}, async () => {
   const page = await open('deck');
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
-  assert.match((await page.locator('.summary-text').textContent()) ?? '', /^Claude Code on Laptop · Agent's default · No workspace$/);
+  assert.match((await page.locator('.summary-text').textContent()) ?? '', /^Claude Code on Laptop · Agent's default · No project$/);
   await shot(page, 'deck-new-chat');
 
   await page.getByLabel('Prompt', { exact: true }).fill('Fix the flaky login test');
@@ -229,7 +229,7 @@ test('a first chat starts from one prompt, streams its turn, queues, cancels, sw
   await page.getByRole('button', { name: 'More' }).click();
   await said(page, 'the More menu open');
   await page.getByRole('menuitem', { name: 'Release', exact: true }).click();
-  await page.getByText('Its agent is stopped and its workspace slot is free.', { exact: false }).waitFor();
+  await page.getByText('Its agent is stopped, and its files stay where it worked.', { exact: false }).waitFor();
   await eventually(async () => (await chatInstanceValues(page)).sessionId === '', 'the tab to name no session once its chat\'s is released');
   assert.equal(await page.locator('.chat-list frontier-badge').first().textContent(), 'Released');
   await page.getByLabel('Prompt', { exact: true }).fill('Carry on where you stopped');
@@ -247,7 +247,7 @@ test('a first chat starts from one prompt, streams its turn, queues, cancels, sw
   await page.close();
 });
 
-test('the new chat form says why a runtime is not ready, and starts a chat in a workspace of the worker, showing each one\'s free slots and why a held one cannot be worked in', {}, async () => {
+test('the new chat form says why a runtime is not ready, and starts a chat in a new worktree of a project of the worker, its branch named from the work name', {}, async () => {
   const page = await open('deck');
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
   await page.getByText('Options').click();
@@ -256,27 +256,53 @@ test('the new chat form says why a runtime is not ready, and starts a chat in a 
   await page.getByText('OpenCode is not ready on Build server: OpenCode is not installed on this worker yet.', { exact: false }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Start chat' }).isDisabled(), true);
   await shot(page, 'deck-not-ready');
-  assert.equal(await page.getByText('This worker has no workspace', { exact: false }).isVisible(), false, 'no line of its own says the worker has no workspace');
-  assert.match((await page.getByRole('button', { name: 'About workspaces' }).getAttribute('title')) ?? '', /^This worker has no workspace/, 'it is behind a question mark, shown on hover');
-  assert.equal(await page.getByLabel('A workspace', { exact: true }).isDisabled(), true, 'a worker with no workspace offers none');
+  assert.equal(await page.getByText('This worker has no project', { exact: false }).isVisible(), false, 'no line of its own says the worker has no project');
+  assert.match((await page.getByRole('button', { name: 'About projects' }).getAttribute('title')) ?? '', /^This worker has no project, so the chat works in a folder of its own/, 'it is behind a question mark, shown on hover');
+  assert.equal(await page.getByLabel('A project', { exact: true }).isDisabled(), true, 'a worker with no project offers none');
   const tops = await page.locator('[role="radiogroup"] label').evaluateAll((labels) => labels.map((label) => Math.round(label.getBoundingClientRect().top)));
   assert.equal(tops.length, 2);
-  assert.equal(new Set(tops).size, 1, `the two workspace choices sit on one line: ${tops.join(', ')}`);
-  assert.equal(await page.getByLabel('Name', { exact: true }).count(), 0, 'no new workspace is named here');
+  assert.equal(new Set(tops).size, 1, `the two choices sit on one line: ${tops.join(', ')}`);
   await page.getByLabel('Worker', { exact: true }).selectOption('w1');
-  await page.getByLabel('A workspace', { exact: true }).check();
-  const options = await page.locator('select[name="workspace"] option').evaluateAll((list) => list.map((option) => `${option.textContent}${(option as HTMLOptionElement).disabled ? ' (disabled)' : ''}`));
-  assert.deepEqual(options, ['frontier · 7 of 8 free', 'busy · full: all 1 slots held (disabled)'], 'each workspace shows its free slots, a full one shown and not chosen');
-  assert.equal(await page.locator('select[name="workspace"]').inputValue(), 'frontier');
-  await page.getByText('A slot held by session-held cannot be worked in: Its worktree is gone from Laptop.', { exact: true }).waitFor();
-  await said(page, 'a workspace to work in');
+  await page.getByLabel('A project', { exact: true }).check();
+  const optionsOf = (name: string) => page.locator(`select[name="${name}"] option`).evaluateAll((list) => list.map((option) => `${option.textContent}${(option as HTMLOptionElement).disabled ? ' (disabled)' : ''}`));
+  assert.deepEqual(await optionsOf('project'), ['frontier', 'gone · Its directory is gone from Laptop. (disabled)'], 'each project of the worker, one that cannot be worked in shown with why and not chosen');
+  assert.equal(await page.locator('select[name="project"]').inputValue(), 'frontier');
+  assert.deepEqual(await optionsOf('workspace'), ['A new worktree', 'Its own checkout', 'fix-login', 'old-branch · Its directory is gone from Laptop. (disabled)'], 'a new worktree, or a workspace of the project to share');
+  assert.equal(await page.getByLabel('Work in', { exact: true }).inputValue(), '');
+  assert.equal(await page.getByText("Names the new worktree's branch, as fix-login.").isVisible(), true, 'the work name says it names the branch');
+  await page.getByLabel('Work name', { exact: true }).fill('Fix login');
+  assert.match((await page.locator('.summary-text').textContent()) ?? '', /^OpenCode on Laptop · Agent's default · frontier · a new worktree$/);
+  await said(page, 'a project to work in');
+  await shot(page, 'deck-new-chat-project');
   await page.getByLabel('Prompt', { exact: true }).fill('Start on the login fix');
   await page.getByRole('button', { name: 'Start chat' }).click();
   await page.locator('[data-part="user"]').first().waitFor();
   const calls = await page.evaluate<{ input: Record<string, unknown> }[]>('window.installation.calls');
-  assert.deepEqual(calls[0]?.input.workspace, { workspaceId: 'frontier' });
+  assert.deepEqual([calls[0]?.input.projectId, calls[0]?.input.workName, calls[0]?.input.workspaceId], ['frontier', 'Fix login', undefined]);
   assert.equal(calls[0]?.input.runtimeId, 'github.com/frontierengineer/application-opencode');
-  assert.match((await page.locator('.conversation-header .meta').textContent()) ?? '', /OpenCode on Laptop · frontier/);
+  await eventually(async () => /OpenCode on Laptop · frontier · fix-login-2$/.test((await page.locator('.conversation-header .meta').textContent()) ?? ''), 'the chat to name its project and the branch Frontier named, fix-login being taken');
+  await page.close();
+});
+
+test('the new chat form shares a workspace of a project already there, which takes no work name', {}, async () => {
+  const page = await open('deck');
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  await page.getByText('Options').click();
+  await page.getByLabel('A project', { exact: true }).check();
+  await page.getByLabel('Work in', { exact: true }).selectOption({ label: 'fix-login' });
+  assert.equal(await page.getByLabel('Work name', { exact: true }).count(), 0, 'a workspace already there has its branch');
+  assert.match((await page.locator('.summary-text').textContent()) ?? '', /^Claude Code on Laptop · Agent's default · frontier · fix-login$/);
+  await said(page, 'a workspace to share');
+  await page.getByLabel('No project', { exact: true }).check();
+  assert.equal(await page.locator('select[name="workspace"]').count(), 0, 'with no project there is nothing to choose in one');
+  await page.getByLabel('A project', { exact: true }).check();
+  assert.equal(await page.getByLabel('Work in', { exact: true }).inputValue(), 'frontier:fix-login', 'the choice is kept while the form is open');
+  await page.getByLabel('Prompt', { exact: true }).fill('Review the login fix');
+  await page.getByRole('button', { name: 'Start chat' }).click();
+  await page.locator('[data-part="user"]').first().waitFor();
+  const calls = await page.evaluate<{ input: Record<string, unknown> }[]>('window.installation.calls');
+  assert.deepEqual([calls[0]?.input.workspaceId, calls[0]?.input.projectId, calls[0]?.input.workName], ['frontier:fix-login', undefined, undefined]);
+  await eventually(async () => /Claude Code on Laptop · frontier · fix-login$/.test((await page.locator('.conversation-header .meta').textContent()) ?? ''), 'the chat to name the workspace it shares');
   await page.close();
 });
 
@@ -632,11 +658,12 @@ test('in the compact panel every button of the composer is a finger\'s size both
   await page.close();
 });
 
-// A chat started in a slot of a workspace on the Laptop, whose agent read and edited the login test.
-async function chatInWorkspace(page: Page): Promise<void> {
+// A chat started in the frontier project's own checkout on the Laptop, whose agent read and edited the login test.
+async function chatInCheckout(page: Page): Promise<void> {
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
   await page.getByText('Options').click();
-  await page.getByLabel('A workspace', { exact: true }).check();
+  await page.getByLabel('A project', { exact: true }).check();
+  await page.getByLabel('Work in', { exact: true }).selectOption({ label: 'Its own checkout' });
   await page.getByLabel('Prompt', { exact: true }).fill('Fix the flaky login test');
   await page.getByRole('button', { name: 'Start chat' }).click();
   await page.locator('[data-part="user"]').first().waitFor();
@@ -646,7 +673,7 @@ async function chatInWorkspace(page: Page): Promise<void> {
 }
 
 const LOGIN_TEST = Array.from({ length: 40 }, (_, at) => `line ${at + 1} of the login test`).join('\n');
-const FILES = `window.installation.slotFiles = ${JSON.stringify({ 'test/login.test.ts': LOGIN_TEST, 'docs/big.log': { text: 'the first mebibyte', sizeBytes: 3 * 1024 * 1024 }, 'assets/logo.png': { text: null, sizeBytes: 2048 } })};`;
+const FILES = `window.installation.files = ${JSON.stringify({ '/repo/test/login.test.ts': LOGIN_TEST, '/repo/docs/big.log': { text: 'the first mebibyte', sizeBytes: 3 * 1024 * 1024 }, '/repo/assets/logo.png': { text: null, sizeBytes: 2048 } })};`;
 const fileTab = (page: Page) => page.locator('.file-view');
 const editorOf = (page: Page) => page.locator('.file-view frontier-editor');
 // The agent reads a file, naming it with the line it read from, or none.
@@ -660,45 +687,45 @@ const pressNamed = async (page: Page, path: string, line: number | null = null):
   await card.locator(named).click();
 };
 
-test('a file the agent named opens, when pressed, read-only in a File tab beside the chat, at its line, named by its path in the workspace', {}, async () => {
+test('a file the agent named opens, when pressed, read-only in a File tab beside the chat, at its line, named by its path in the directory the chat works in', {}, async () => {
   const page = await open('deck', undefined, FILES);
-  await chatInWorkspace(page);
+  await chatInCheckout(page);
   const sessionId = await page.evaluate<string>('[...window.installation.sessionMap.keys()].at(-1)');
   await nameFile(page, '/repo/test/login.test.ts', 12);
   await pressNamed(page, '/repo/test/login.test.ts', 12);
   await fileTab(page).waitFor();
   const opened = (await openedIn(page)).at(-1)!;
-  assert.deepEqual({ panelId: opened.panelId, key: opened.key, values: opened.values, title: opened.title }, { panelId: 'file', key: `${sessionId}:test/login.test.ts`, values: { sessionId, path: 'test/login.test.ts', line: 12 }, title: 'test/login.test.ts' }, 'the File tab is keyed and named by the workspace-relative path, read from the absolute one the agent named');
+  assert.deepEqual({ panelId: opened.panelId, key: opened.key, values: opened.values, title: opened.title }, { panelId: 'file', key: `${sessionId}:test/login.test.ts`, values: { sessionId, path: 'test/login.test.ts', line: 12 }, title: 'test/login.test.ts' }, 'the File tab is keyed and named by the path relative to the session\'s directory, read from the absolute one the agent named');
   assert.deepEqual((await tabs(page)).map(({ panelId, title, front }) => `${panelId}:${title}:${front}`), [`chat:Fix the flaky login test:false`, 'file:test/login.test.ts:true'], 'it opens as a tab of the Target, beside the chat');
   await eventually(async () => (await editorOf(page).count()) === 1 && (await editorOf(page).evaluate((editor) => (editor as HTMLElement & { value: string }).value)) === LOGIN_TEST, 'the file to show');
   assert.deepEqual(await editorOf(page).evaluate((editor) => [editor.hasAttribute('readonly'), editor.getAttribute('line'), editor.getAttribute('path')]), [true, '12', 'test/login.test.ts'], 'read-only, at the line named, coloured by its path');
   assert.equal(await page.locator('.file-view textarea').evaluate((area) => (area as HTMLTextAreaElement).value.slice(0, (area as HTMLTextAreaElement).selectionStart).split('\n').length), 12, 'the cursor is on that line');
-  assert.deepEqual(await page.evaluate<string[]>('window.installation.reads'), ['test/login.test.ts'], 'the file is read once, by its path in the workspace');
+  assert.deepEqual(await page.evaluate<string[]>('window.installation.reads'), ['test/login.test.ts'], 'the file is read once, by its path in the session\'s directory');
   await shot(page, 'deck-file');
 
   await page.evaluate("window.pressTab('Fix the flaky login test')");
-  await page.evaluate(`window.installation.slotFiles['test/login.test.ts'] = 'edited by the agent'`);
+  await page.evaluate(`window.installation.files['/repo/test/login.test.ts'] = 'edited by the agent'`);
   await pressNamed(page, '/repo/test/login.test.ts');
   await eventually(async () => (await tabs(page)).find((tab) => tab.panelId === 'file')?.front === true, 'the File tab to come forward');
   assert.equal((await tabs(page)).length, 2, 'the same file pressed again brings its tab forward, with no second one');
   await eventually(async () => (await editorOf(page).getAttribute('line')) === null, 'the tab to take the line pressed: none');
   await eventually(async () => (await editorOf(page).evaluate((editor) => (editor as HTMLElement & { value: string }).value)) === 'edited by the agent', 'the file pressed again to be read again, as the agent left it');
 
-  await page.evaluate(`window.installation.slotFiles['test/login.test.ts'] = 'rewritten'`);
+  await page.evaluate(`window.installation.files['/repo/test/login.test.ts'] = 'rewritten'`);
   await page.locator('.file-view').getByRole('button', { name: 'Reload' }).click();
   await eventually(async () => (await editorOf(page).evaluate((editor) => (editor as HTMLElement & { value: string }).value)) === 'rewritten', 'Reload to read the file again');
   await page.close();
 });
 
-test('a File tab says where a file cannot be shown: outside the workspace, in a chat with none, cut at its first mebibyte, or not text; and a Deck with no Target says why nothing opened', {}, async () => {
+test('a File tab says where a file cannot be shown: outside the session\'s directory, cut at its first mebibyte, or not text; a Deck with no Target says why nothing opened; and a released chat\'s files still open', {}, async () => {
   const page = await open('deck', undefined, FILES);
-  await chatInWorkspace(page);
+  await chatInCheckout(page);
   await nameFile(page, '/etc/hosts');
   await pressNamed(page, '/etc/hosts');
-  await page.locator('.file-view').getByText('This file is outside the chat\'s workspace, so it is not shown here.').waitFor();
-  assert.equal((await tabs(page)).at(-1)?.title, '/etc/hosts', 'a file outside the workspace is named by the path the agent gave');
+  await page.locator('.file-view').getByText('This file is outside the directory the session works in, so it is not shown here.').waitFor();
+  assert.equal((await tabs(page)).at(-1)?.title, '/etc/hosts', 'a file outside the session\'s directory is named by the path the agent gave');
   assert.equal(await editorOf(page).count(), 0);
-  assert.equal(await page.locator('.file-view').getByRole('button', { name: 'Reload' }).count(), 0, 'a file outside the workspace offers nothing to read again');
+  assert.equal(await page.locator('.file-view').getByRole('button', { name: 'Reload' }).count(), 0, 'a file outside the session\'s directory offers nothing to read again');
   await shot(page, 'deck-file-outside');
 
   await page.evaluate("window.pressTab('Fix the flaky login test')");
@@ -718,11 +745,20 @@ test('a File tab says where a file cannot be shown: outside the workspace, in a 
   await pressNamed(page, '/repo/test/login.test.ts');
   assert.deepEqual(await toasted(page), { text: 'login.test.ts was not opened. This Deck has no Target for Chat to open in.', tone: 'danger' });
 
+  await page.evaluate("window.deck.mode = 'multi'");
   await page.getByRole('button', { name: 'More' }).click();
   await page.getByRole('menuitem', { name: 'Release', exact: true }).click();
-  await page.getByText('Its agent is stopped and its workspace slot is free.', { exact: false }).waitFor();
+  await page.getByText('Its agent is stopped, and its files stay where it worked.', { exact: false }).waitFor();
+  await page.evaluate(`window.installation.files['/repo/test/login.test.ts'] = 'as the released session left it'`);
   await pressNamed(page, '/repo/test/login.test.ts');
-  assert.deepEqual(await toasted(page), { text: 'login.test.ts was not opened. The chat is released, so its workspace cannot be read. Resume the chat, then open the file.', tone: 'danger', priority: 'high' });
+  await eventually(async () => (await tabs(page)).find((tab) => tab.title === 'test/login.test.ts')?.front === true, 'the file\'s tab to open in front');
+  await eventually(async () => (await editorOf(page).count()) === 1 && (await editorOf(page).evaluate((editor) => (editor as HTMLElement & { value: string }).value)) === 'as the released session left it', 'a released chat\'s file read through the session it last ran on');
+  assert.equal(await page.evaluate<number>('window.toasts.length'), 0, 'nothing is said of a file that opened');
+  await page.evaluate('window.installation.releasedSessions.clear()');
+  await fileTab(page).getByRole('button', { name: 'Reload' }).click();
+  await fileTab(page).getByText('This session was deleted, so its files are not shown here.').waitFor();
+  await said(page, 'a file of a deleted session');
+  await page.evaluate("window.pressTab('Fix the flaky login test')");
   assert.deepEqual(await page.locator('.notices [role="status"] strong').allTextContents(), ['Released'], 'that the chat is released goes on, so it stays in the chat');
   await page.close();
 });
@@ -785,43 +821,49 @@ test('an act of the chat that did not come about is said in a toast that names i
   assert.deepEqual(await toasted(page), { text: '“Fix the flaky login test” was not renamed. Another change to this chat was being saved at the same moment. Try again.', tone: 'danger' }, 'a reason that says to try again is not told twice');
   await restored('store', 'putJsonEntry');
   const releasing = (answer: Record<string, unknown> | null) => page.evaluate(`window.installation.releaseFailure = ${JSON.stringify(answer)}`);
-  await releasing({ ok: false, retriable: true, message: 'The disk is full.', detail: { kind: 'workNotKept' } });
+  await releasing({ ok: false, retriable: true, message: 'The worker refused to stop the agent.' });
   await more('Release');
-  assert.deepEqual(await toasted(page), { text: '“Fix the flaky login test” was not released. The agent stopped, but this chat\'s work in its slot was not kept, so its session still holds the slot and is not released: The disk is full. Try releasing again.', tone: 'danger' });
+  assert.deepEqual(await toasted(page), { text: '“Fix the flaky login test” was not released. The worker refused to stop the agent. Try again.', tone: 'danger' });
   await releasing({ ok: false, retriable: false, message: 'This session is another Application\'s.' });
   await more('Remove');
   assert.deepEqual(await toasted(page), { text: '“Fix the flaky login test” was not removed. This session is another Application\'s.', tone: 'danger', priority: 'high' });
   await releasing(null);
   await more('Release');
-  await page.getByText('Its agent is stopped and its workspace slot is free.', { exact: false }).waitFor();
+  await page.getByText('Its agent is stopped, and its files stay where it worked.', { exact: false }).waitFor();
   await page.evaluate("window.installation.host = { methods: {} }");
   await page.locator('.notices').getByRole('button', { name: 'Resume' }).click();
   assert.deepEqual(await toasted(page), { text: '“Fix the flaky login test” was not resumed. No such method.', tone: 'danger' });
   await page.close();
 });
 
-test('a File tab whose workspace refuses every path says why in the platform\'s words, not that the file is outside it, and reads it once the workspace answers again', {}, async () => {
+test('a File tab whose session\'s directory the worker refuses says why in the platform\'s words, not that the file is outside it, and reads it once the worker answers again', {}, async () => {
   const page = await open('deck', undefined, FILES);
-  await chatInWorkspace(page);
-  await page.evaluate("window.installation.filesUnreachable = 'Slot frontier#1 is not held on this Worker'");
+  await chatInCheckout(page);
+  await page.evaluate("window.installation.filesUnreachable = 'The directory /repo is gone from Laptop.'");
   await nameFile(page, '/repo/test/login.test.ts');
   await pressNamed(page, '/repo/test/login.test.ts');
-  await fileTab(page).getByText('Slot frontier#1 is not held on this Worker').waitFor();
-  assert.equal(await fileTab(page).getByText('This file is outside the chat\'s workspace, so it is not shown here.').count(), 0, 'a workspace that answers nothing is not said to hold the file outside it');
+  await fileTab(page).getByText('The directory /repo is gone from Laptop.').waitFor();
+  assert.equal(await fileTab(page).getByText('This file is outside the directory the session works in, so it is not shown here.').count(), 0, 'a directory the worker answers nothing of is not said to hold the file outside it');
   await shot(page, 'deck-file-unreachable');
   await page.evaluate('window.installation.filesUnreachable = null');
   await fileTab(page).getByRole('button', { name: 'Reload' }).click();
-  await eventually(async () => (await editorOf(page).count()) === 1 && (await editorOf(page).evaluate((editor) => (editor as HTMLElement & { value: string }).value)) === LOGIN_TEST, 'the file read once the workspace answers');
+  await eventually(async () => (await editorOf(page).count()) === 1 && (await editorOf(page).evaluate((editor) => (editor as HTMLElement & { value: string }).value)) === LOGIN_TEST, 'the file read once the worker answers');
   await page.close();
 });
 
-test('in a chat with no workspace, a file the agent named opens on a File tab that says the chat has none', {}, async () => {
-  const page = await open('deck', undefined, FILES);
+test('in a chat with no project, a file the agent wrote in its folder of its own opens, and one outside that folder says so', {}, async () => {
+  const page = await open('deck', undefined, `${FILES} window.installation.files['/home/me/.frontier/workspaces/session-1/notes.md'] = 'first\\nsecond\\nthird';`);
   await startChat(page, 'Look around');
   await pressNamed(page, '/repo/test/login.test.ts');
-  await page.locator('.file-view').getByText('This chat has no workspace, so the files the agent named are not shown here.').waitFor();
+  await page.locator('.file-view').getByText('This file is outside the directory the session works in, so it is not shown here.').waitFor();
   assert.equal((await tabs(page)).at(-1)?.title, '/repo/test/login.test.ts');
-  await said(page, 'a chat with no workspace');
+  await said(page, 'a file outside the folder of a chat with no project');
+  await page.evaluate("window.pressTab('Look around')");
+  await nameFile(page, '/home/me/.frontier/workspaces/session-1/notes.md', 2);
+  await pressNamed(page, '/home/me/.frontier/workspaces/session-1/notes.md', 2);
+  await eventually(async () => (await tabs(page)).at(-1)?.title === 'notes.md', 'the File tab named by the path in the chat\'s folder');
+  await eventually(async () => (await editorOf(page).count()) === 1 && (await editorOf(page).evaluate((editor) => (editor as HTMLElement & { value: string }).value)) === 'first\nsecond\nthird', 'the file in the chat\'s folder to show');
+  assert.equal(await editorOf(page).getAttribute('line'), '2');
   await page.close();
 });
 
@@ -950,7 +992,7 @@ const recorded = (page: Page, chatId: string) => page.evaluate<{ usage?: { conte
 
 // A chat as Frontier finds it when it starts again: its record alone, its agent not running.
 const released = (id: string, extra: Record<string, unknown>) => `window.installation.store.seed('chats/${id}', ${JSON.stringify({
-  id, title: `Chat ${id}`, runtimeId: 'github.com/frontierengineer/application-claude-code', workerId: 'w1', workspace: null, model: null, agentDefinitionId: null,
+  id, title: `Chat ${id}`, runtimeId: 'github.com/frontierengineer/application-claude-code', workerId: 'w1', project: null, model: null, agentDefinitionId: null,
   sessionId: null, agentSessionId: `agent-${id}`, createdAt: 1, lastPromptAt: 2, releasedAt: 3, ...extra,
 })});`;
 

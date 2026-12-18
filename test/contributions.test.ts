@@ -40,7 +40,7 @@ test('each panel has a title and an icon of its own, so a person tells them apar
   assert.deepEqual(panels.map((panel) => panel.title), ['Chats', 'Chat', 'Compact chat', 'File']);
 });
 
-test('Chat depends on no Application: the runtimes and workspace provisioners it offers are whichever the installation has', () => {
+test('Chat depends on no Application: the runtimes it offers are whichever the installation has', () => {
   assert.equal(contributions.dependencies, undefined);
 });
 
@@ -65,7 +65,7 @@ test('every bundle implements exactly what the contributions declare', async () 
     assert.equal(singular in declaredHost, !!host && singular in host, `host ${singular}`);
   }
   assert.deepEqual(keys(host?.methods), ids(declaredHost.methods), 'host methods');
-  for (const singular of ['runtime', 'workspaceProvisioner', 'daemon'] as const) {
+  for (const singular of ['runtime', 'daemon'] as const) {
     assert.equal(singular in declaredWorker, !!worker && singular in worker, `worker ${singular}`);
   }
   assert.deepEqual(keys(worker?.workloads), ids(declaredWorker.workloads), 'worker workloads');

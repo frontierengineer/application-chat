@@ -10,11 +10,11 @@ import type {
   Unavailable,
 } from '../../../application';
 import {
+  type ChatProject,
   type ChatPrompt,
   type ChatRecord,
   type CreateChatOutput,
   type PromptChatOutput,
-  type WorkspaceChoice,
   SEEN_MILLISECONDS,
   chatKey,
   keptUsage,
@@ -23,7 +23,6 @@ import {
   seenKey,
   startsAfresh,
   titleFrom,
-  workNameOf,
 } from '../shared.ts';
 import { losesRules, spokenPrompt } from '../spoken.ts';
 import { failure, text } from '../text.ts';
@@ -69,14 +68,6 @@ function readModel(value: unknown): RuntimeModelSelection | undefined | null {
   return model.settings === undefined ? { modelId: model.modelId } : { modelId: model.modelId, settings: model.settings as RuntimeModelSelection['settings'] };
 }
 
-function readWorkspace(value: unknown): WorkspaceChoice | undefined | null {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== 'object') return null;
-  const choice = value as Record<string, unknown>;
-  if (typeof choice.workspaceId === 'string' && choice.workspaceId !== '') return { workspaceId: choice.workspaceId };
-  return null;
-}
-
 async function loadChat(context: MethodCallContext, chatId: unknown): Promise<Answer<{ chat: ChatRecord; revision: string }>> {
   if (typeof chatId !== 'string' || chatId === '') return bad(context, 'chatId', 'error.chat_id_required');
   const entry = await context.store.getJsonEntry<ChatRecord>(chatKey(chatId));
@@ -113,17 +104,30 @@ async function sessionOf(context: MethodCallContext, chat: ChatRecord): Promise<
   return null;
 }
 
-// What every session of the chat is created with: its workspace, if any, and the work name that keeps the chat on
-// the same work there each time it starts.
+// What a session of the chat is created with. One that resumes the chat's conversation works where that conversation
+// began, so it names no project or workspace. Otherwise it works in the chat's workspace once the chat has one, in a
+// new worktree of the chat's project, its branch named from the work name, until then, or else in a folder of its own.
 function sessionOptions(chat: ChatRecord): SessionCreateOptions {
   const options: SessionCreateOptions = { runtimeId: chat.runtimeId, workerId: chat.workerId };
-  if (chat.workspace) {
-    options.workspaceId = chat.workspace.workspaceId;
-    options.workName = workNameOf(chat.id);
+  const project = chat.project ?? null;
+  if (chat.agentSessionId) options.agentSessionId = chat.agentSessionId;
+  else if (project?.workspaceId) options.workspaceId = project.workspaceId;
+  else if (project) {
+    options.projectId = project.projectId;
+    if (project.workName) options.workName = project.workName;
   }
   if (chat.agentDefinitionId) options.agentDefinitionId = chat.agentDefinitionId;
   if (chat.model) options.model = chat.model;
   return options;
+}
+
+// The chat's record once a session of it is made: its workspace of the project, and the worktree's branch, as the
+// session says them, so every later session of the chat works there again.
+function withWorkspace(chat: ChatRecord, session: Session): ChatRecord {
+  const project = chat.project ?? null;
+  const workspaceId = session.workspaceId();
+  if (project === null || workspaceId === null) return chat;
+  return { ...chat, project: { ...project, workspaceId, branch: session.branch() ?? project.branch } };
 }
 
 // Who holds a session, as the person knows it: the chat it runs, or its id when no chat of theirs runs it.
@@ -133,39 +137,23 @@ async function holderName(context: MethodCallContext, sessionId: string): Promis
   return chat ? t(context, 'error.holder_chat', { title: chat.title, sessionId }) : sessionId;
 }
 
-// A session the chat could not be given, in the chat's words where Frontier says which case it is: a full workspace
-// names the sessions holding its slots, the chat's work in use names the session that has it, and a stranded session
-// is one the person must release.
+// A session the chat could not be given, in the chat's words where Frontier says which case it is: a session kept,
+// inactive, after its agent did not open and the worktree made for it could not be removed is one the person must
+// release and delete.
 async function createFailed<F extends Failure | Unavailable>(context: MethodCallContext, failed: F): Promise<F> {
   if (failed.unavailable) return failed;
   const detail = failed.detail ?? {};
-  const said = (message: string): F => ({ ...failed, message });
-  if (detail.kind === 'full' && Array.isArray(detail.sessionIds)) {
-    const holders = await Promise.all(detail.sessionIds.filter((id): id is string => typeof id === 'string').map((id) => holderName(context, id)));
-    return said(t(context, 'error.workspace_full', { holders: holders.join(', ') }));
-  }
-  if (detail.kind === 'workNameInUse' && typeof detail.sessionId === 'string') {
-    return said(t(context, 'error.work_in_use', { holder: await holderName(context, detail.sessionId) }));
-  }
   if (detail.kind === 'stranded' && typeof detail.sessionId === 'string') {
-    return said(t(context, 'error.stranded', { holder: await holderName(context, detail.sessionId), reason: failed.message }));
+    return { ...failed, message: t(context, 'error.stranded', { holder: await holderName(context, detail.sessionId), reason: failed.message }) };
   }
   return failed;
 }
 
-// A release Frontier refused, in the chat's words where the agent stopped but its work in the slot was not kept.
-function releaseFailed<F extends Failure | Unavailable>(context: MethodCallContext, failed: F): F {
-  if (failed.unavailable || failed.detail?.kind !== 'workNotKept') return failed;
-  return { ...failed, message: t(context, 'error.work_not_kept', { reason: failed.message }) };
-}
-
 async function startSession(context: MethodCallContext, chat: ChatRecord, revision: string): Promise<Answer<{ chat: ChatRecord; session: Session }>> {
-  const options = sessionOptions(chat);
-  if (chat.agentSessionId) options.agentSessionId = chat.agentSessionId;
-  const created = await context.sessions.create(options);
+  const created = await context.sessions.create(sessionOptions(chat));
   if (!created.ok) return createFailed(context, created);
   const next: ChatRecord = {
-    ...chat,
+    ...withWorkspace(chat, created.value),
     sessionId: created.value.id,
     releasedAt: null,
     agentSessionId: agentSessionOf(created.value, chat.agentSessionId),
@@ -324,8 +312,14 @@ export async function createChat(context: MethodCallContext, input: Record<strin
   if (agentDefinitionId === null) return bad(context, 'agentDefinitionId', 'error.id_text');
   const model = readModel(input.model);
   if (model === null) return bad(context, 'model', 'error.model_shape');
-  const workspace = readWorkspace(input.workspace);
-  if (workspace === null) return bad(context, 'workspace', 'error.workspace_shape');
+  const projectId = optionalString(input, 'projectId');
+  if (projectId === null) return bad(context, 'projectId', 'error.id_text');
+  const workspaceId = optionalString(input, 'workspaceId');
+  if (workspaceId === null) return bad(context, 'workspaceId', 'error.id_text');
+  if (projectId !== undefined && workspaceId !== undefined) return bad(context, 'projectId', 'error.project_and_workspace');
+  const workName = optionalString(input, 'workName');
+  if (workName === null) return bad(context, 'workName', 'error.work_name_text');
+  if (workName !== undefined && projectId === undefined) return bad(context, 'workName', 'error.work_name_without_project');
   const prompt = input.prompt === undefined || input.prompt === '' ? undefined : readPrompt(input.prompt);
   if (prompt === null) return bad(context, 'prompt', 'error.prompt_shape');
   // A view that opened the new chat's tab before it started names the id, so the tab is the chat's own.
@@ -335,20 +329,15 @@ export async function createChat(context: MethodCallContext, input: Record<strin
   const runtime = await context.runtimes.get(runtimeId);
   if (!runtime.ok) return runtime.unavailable ? runtime : failure(t(context, 'error.no_such_runtime', { runtimeId }), false, 'runtimeId');
 
-  let chatWorkspace: ChatRecord['workspace'] = null;
-  if (workspace) {
-    const found = await context.workspaces.get(workspace.workspaceId);
-    if (!found.ok) return found.unavailable ? found : failure(t(context, 'error.no_such_workspace'), false, 'workspace');
-    if (found.value.workerId !== workerId) return failure(t(context, 'error.workspace_elsewhere'), false, 'workspace');
-    chatWorkspace = { workspaceId: found.value.id, title: found.value.name };
-  }
+  const project = await projectOf(context, workerId, projectId, workspaceId, workName);
+  if (project !== null && 'ok' in project) return project;
 
   const chat: ChatRecord = {
     id: chatId ?? newId(),
     title: title ?? titleFrom(prompt, t(context, 'chat.untitled', { runtime: runtime.value.title })),
     runtimeId,
     workerId,
-    workspace: chatWorkspace,
+    project,
     model: model ?? null,
     agentDefinitionId: agentDefinitionId ?? null,
     sessionId: null,
@@ -375,7 +364,34 @@ export async function createChat(context: MethodCallContext, input: Record<strin
   return { chatId: chat.id, ...outcome };
 }
 
-// Starts the chat's session, taking a free slot of its workspace, and sends its first prompt, keeping each step on the
+// The project a new chat works in, as the caller named it: a new worktree of a project, or a workspace of one to share,
+// on the chat's worker; null for neither, the chat then working in a folder of its own.
+async function projectOf(
+  context: MethodCallContext,
+  workerId: string,
+  projectId: string | undefined,
+  workspaceId: string | undefined,
+  workName: string | undefined,
+): Promise<ChatProject | Failure | Unavailable | null> {
+  if (projectId !== undefined) {
+    const found = await context.projects.get(projectId);
+    if (!found.ok) return found.unavailable || found.retriable ? found : failure(t(context, 'error.no_such_project'), false, 'projectId');
+    if (found.value.workerId !== workerId) return failure(t(context, 'error.project_elsewhere'), false, 'projectId');
+    return { projectId: found.value.id, title: found.value.name, workspaceId: null, branch: null, workName: workName ?? null };
+  }
+  if (workspaceId === undefined) return null;
+  const listed = await context.projects.list();
+  if (!listed.ok) return listed;
+  for (const found of listed.value) {
+    const workspace = found.workspaces.find((entry) => entry.id === workspaceId);
+    if (workspace === undefined) continue;
+    if (found.workerId !== workerId) return failure(t(context, 'error.workspace_elsewhere'), false, 'workspaceId');
+    return { projectId: found.id, title: found.name, workspaceId: workspace.id, branch: workspace.branch, workName: null };
+  }
+  return failure(t(context, 'error.no_such_workspace'), false, 'workspaceId');
+}
+
+// Starts the chat's session, in its project if it has one, and sends its first prompt, keeping each step on the
 // record, so a view that did not wait follows it there; a step that fails is kept on the record as the start's failure,
 // worded as createFailed words it.
 async function firstStart(
@@ -388,7 +404,7 @@ async function firstStart(
   if (!created.ok) return startFailed(context, chat.id, await createFailed(context, created));
   const session = created.value;
   const recorded = await update(context, chat.id, (current) => ({
-    ...current,
+    ...withWorkspace(current, session),
     sessionId: session.id,
     agentSessionId: agentSessionOf(session, current.agentSessionId),
     starting: prompt === undefined ? null : current.starting,
@@ -477,14 +493,13 @@ export async function releaseChat(context: MethodCallContext, input: Record<stri
     if (live && !live.ok) return live;
     if (live && live.ok) {
       const released = await context.sessions.release(chat.sessionId);
-      if (!released.ok) return releaseFailed(context, released);
+      if (!released.ok) return released;
     }
   }
   const updated = await update(context, chat.id, (current) => ({
     ...current,
     sessionId: null,
     agentSessionId,
-    workspace: current.workspace ? { workspaceId: current.workspace.workspaceId, title: current.workspace.title } : null,
     releasedAt: current.releasedAt ?? Date.now(),
     starting: null,
   }));

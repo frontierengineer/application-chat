@@ -9,18 +9,18 @@ import { css } from './styles.ts';
 type Shown =
   | { kind: 'reading' }
   | { kind: 'read'; file: WorkspaceFile }
-  | { kind: 'none'; reason: 'nothing' | 'no_workspace' | 'outside' | 'not_text' | 'session_gone' }
+  | { kind: 'none'; reason: 'nothing' | 'outside' | 'not_text' | 'session_gone' }
   | { kind: 'failed'; message: string };
 
-// A path the agent named that did not resolve to one in the workspace when it was opened, refused, is outside the
-// workspace only where the workspace answers for its own directory; where it does not, the refusal is the workspace's,
-// such as a slot its worker no longer holds, and is said in the platform's words.
+// A path the agent named that did not resolve to one in the session's directory when it was opened, refused, is outside
+// that directory only where the session's files answer for the directory itself; where they do not, the refusal is
+// the worker's, such as the directory gone from it, and is said in the platform's words.
 async function answers(files: WorkspaceFiles): Promise<boolean> {
   return (await files.list({ path: '' })).ok;
 }
 
-// A file of a chat's workspace, read-only, at the line the agent named: what Chat opens when a file in a transcript
-// is pressed.
+// A file of the directory a chat's session works in, its worktree or its own folder, read-only, at the line the agent
+// named: what Chat opens when a file in a transcript is pressed. A released session's files are read as well.
 export class FileView {
   private readonly context: PanelContext;
   private readonly root = h('div', { class: 'file-view' });
@@ -76,9 +76,8 @@ export class FileView {
   private async readOf(file: FileShown | null): Promise<Shown> {
     if (file === null) return { kind: 'none', reason: 'nothing' };
     const session = await this.context.sessions.get(file.sessionId);
-    if (!session.ok) return { kind: 'none', reason: 'session_gone' };
-    if (session.value.workspace === null) return { kind: 'none', reason: 'no_workspace' };
-    const files = session.value.workspace.files;
+    if (!session.ok) return session.unavailable || session.retriable ? { kind: 'failed', message: session.message } : { kind: 'none', reason: 'session_gone' };
+    const files = session.value.files;
     const read = await files.read({ path: file.path });
     if (read.ok) return read.value.text === null ? { kind: 'none', reason: 'not_text' } : { kind: 'read', file: read.value };
     if (!read.unavailable && !read.retriable && file.path.startsWith('/') && await answers(files)) return { kind: 'none', reason: 'outside' };
@@ -99,7 +98,7 @@ export class FileView {
     const header = ds('frontier-row', { padding: '2', gap: '2', class: 'file-header' },
       h('code', { class: 'file-path', title: path }, path),
       ds('frontier-spacer'),
-      this.file === null || (shown.kind === 'none' && (shown.reason === 'outside' || shown.reason === 'no_workspace')) ? null : reload,
+      this.file === null || (shown.kind === 'none' && shown.reason === 'outside') ? null : reload,
     );
     let body: HTMLElement;
     if (shown.kind === 'read') {

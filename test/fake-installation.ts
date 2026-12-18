@@ -34,19 +34,20 @@ function listeners<T>() {
 
 const notFound = (message: string): Failure => ({ ok: false, message, retriable: false });
 
-// A file in a workspace's directory: its text, or null where it is not text, and its whole size where only its first
-// part is read.
+// A file on a worker, by its absolute path: its text, or null where it is not text, and its whole size where only its
+// first part is read.
 export type FakeFile = string | { text: string | null; sizeBytes: number };
 const READ_LIMIT = 1024 * 1024;
 
-// A workspace's files as its worker reads them: by a workspace-relative path, or an absolute one inside its
-// directory, every other path refused; what is answered names the file by its workspace-relative path.
-function fakeFiles(installation: FakeInstallation) {
+// A session's files as its worker reads them: by a path relative to the directory the session works in, or an
+// absolute one inside it, every other path refused; what is answered names the file by its path relative to that
+// directory.
+function fakeFiles(installation: FakeInstallation, directory: () => string) {
   const ok = <T>(value: T): Result<T> => ({ ok: true, value });
   const scoped = (path: string): string | null => {
-    const directory = installation.slotDirectory;
-    if (path.startsWith('/') && path !== directory && !path.startsWith(`${directory}/`)) return null;
-    const relative = path.startsWith('/') ? path.slice(directory.length) : path;
+    const root = directory();
+    if (path.startsWith('/') && path !== root && !path.startsWith(`${root}/`)) return null;
+    const relative = path.startsWith('/') ? path.slice(root.length) : path;
     const segments: string[] = [];
     for (const segment of relative.split('/')) {
       if (segment === '' || segment === '.') continue;
@@ -55,18 +56,23 @@ function fakeFiles(installation: FakeInstallation) {
     }
     return segments.join('/');
   };
-  const outside = (path: string): Failure => notFound(`the path ${path} is outside the Workspace's directory`);
+  const outside = (path: string): Failure => notFound(`the path ${path} is outside the session's directory`);
   const unreachable = (): Failure | null => (installation.filesUnreachable === null ? null : notFound(installation.filesUnreachable));
+  // The files under the session's directory, by their paths relative to it.
+  const held = (): Record<string, FakeFile> => {
+    const root = `${directory()}/`;
+    return Object.fromEntries(Object.entries(installation.files).filter(([path]) => path.startsWith(root)).map(([path, file]) => [path.slice(root.length), file]));
+  };
   return {
     async list(input: { path: string }) {
       const refused = unreachable();
       if (refused !== null) return refused;
-      const directory = scoped(input.path);
-      if (directory === null) return outside(input.path);
-      const under = Object.keys(installation.slotFiles).filter((file) => directory === '' || file.startsWith(`${directory}/`)).map((file) => (directory === '' ? file : file.slice(directory.length + 1)));
-      if (directory !== '' && under.length === 0) return notFound(`nothing is at ${directory}`);
+      const at = scoped(input.path);
+      if (at === null) return outside(input.path);
+      const under = Object.keys(held()).filter((file) => at === '' || file.startsWith(`${at}/`)).map((file) => (at === '' ? file : file.slice(at.length + 1)));
+      if (at !== '' && under.length === 0) return notFound(`nothing is at ${at}`);
       const names = [...new Set(under.map((file) => file.split('/')[0]!))].sort();
-      return ok({ path: directory, entries: names.map((name) => ({ name, kind: under.includes(name) ? 'file' : 'directory', sizeBytes: null, modifiedAt: 0, symlinkTarget: null })), truncated: false, totalEntries: names.length });
+      return ok({ path: at, entries: names.map((name) => ({ name, kind: under.includes(name) ? 'file' : 'directory', sizeBytes: null, modifiedAt: 0, symlinkTarget: null })), truncated: false, totalEntries: names.length });
     },
     async read(input: { path: string }) {
       installation.reads.push(input.path);
@@ -74,7 +80,7 @@ function fakeFiles(installation: FakeInstallation) {
       if (refused !== null) return refused;
       const path = scoped(input.path);
       if (path === null) return outside(input.path);
-      const file = installation.slotFiles[path];
+      const file = held()[path];
       if (file === undefined) return notFound(`nothing is at ${path}`);
       const text = typeof file === 'string' ? file : file.text;
       const sizeBytes = typeof file === 'string' ? new TextEncoder().encode(file).length : file.sizeBytes;
@@ -145,7 +151,9 @@ export class FakeSession {
   readonly workerId: string;
   readonly visibility = 'public' as const;
   readonly createdAt: number;
-  readonly workspace: { workspaceId: string; slotId: string; directory: string; files: unknown } | null;
+  // Where it works: a workspace of a project, or a folder of its own.
+  readonly place: FakePlace;
+  readonly files: ReturnType<typeof fakeFiles>;
   readonly options: SessionCreateOptions;
   agentId: string | null;
   active = true;
@@ -167,17 +175,22 @@ export class FakeSession {
   readonly turnWatchers = listeners<TurnEvent>();
   private readonly installation: FakeInstallation;
 
-  constructor(installation: FakeInstallation, id: string, options: SessionCreateOptions) {
+  constructor(installation: FakeInstallation, id: string, options: SessionCreateOptions, place: FakePlace) {
     this.installation = installation;
     this.id = id;
     this.options = options;
     this.runtimeId = options.runtimeId;
     this.workerId = options.workerId;
     this.createdAt = installation.now();
-    this.workspace = options.workspaceId ? { workspaceId: options.workspaceId, slotId: `${options.workspaceId}#${id}`, directory: installation.slotDirectory, files: fakeFiles(installation) } : null;
+    this.place = place;
+    this.files = fakeFiles(installation, () => this.place.directory);
     this.agentId = options.agentSessionId ?? `agent-${id}`;
   }
 
+  projectId(): string | null { return this.place.projectId; }
+  workspaceId(): string | null { return this.place.workspaceId; }
+  directory(): string { return this.place.directory; }
+  branch(): string | null { return this.place.branch; }
   model(): SessionModel | null { return this.modelState; }
   agentSessionId(): string | null { return this.agentId; }
   lastPromptAt(): number | null { return null; }
@@ -306,6 +319,34 @@ export class FakeSession {
   }
 }
 
+export interface FakePlace { projectId: string | null; workspaceId: string | null; directory: string; branch: string | null }
+
+export interface FakeWorkspace { id: string; kind: 'worktree' | 'checkout'; directory: string; branch: string | null; sessionIds: string[]; state: 'making' | 'ready' | 'removing'; problem: string | null }
+export interface FakeProject { id: string; name: string; workerId: string; directory: string; problem?: string | null; workspaces: FakeWorkspace[] }
+
+// A project whose own checkout is its directory, with the worktrees given, each named by its branch.
+export function fakeProject(id: string, workerId: string, directory: string, branches: string[] = []): FakeProject {
+  return {
+    id,
+    name: id,
+    workerId,
+    directory,
+    workspaces: [
+      { id: `${id}:checkout`, kind: 'checkout', directory, branch: null, sessionIds: [], state: 'ready', problem: null },
+      ...branches.map((branch): FakeWorkspace => ({ id: `${id}:${branch}`, kind: 'worktree', directory: `/worktrees/${id}/${branch}`, branch, sessionIds: [], state: 'ready', problem: null })),
+    ],
+  };
+}
+
+// A work name made fit for a branch, as Frontier makes it: at most 30 characters, -2 and on where taken.
+function branchOf(project: FakeProject, workName: string | undefined): string {
+  const fit = (workName ?? 'carve-lantern').toLowerCase().replace(/[^a-z0-9._/-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || 'carve-lantern';
+  const taken = new Set(project.workspaces.map((workspace) => workspace.branch));
+  let branch = fit;
+  for (let next = 2; taken.has(branch); next += 1) branch = `${fit.slice(0, 30 - `-${next}`.length)}-${next}`;
+  return branch;
+}
+
 export interface FakeRuntime {
   id: string;
   title: string;
@@ -323,9 +364,11 @@ export class FakeInstallation {
   readonly sessionMap = new Map<string, FakeSession>();
   runtimes: FakeRuntime[] = [];
   workers: { id: string; title: string; connected: boolean }[] = [];
-  // Each workspace's slots: its number of them, or null for no limit, the sessions holding them in order, and why a
-  // holder's slot cannot be worked in, by its session.
-  workspaces: { id: string; name: string; workerId: string; slotCount: number | null; holders: string[]; problem?: string | null; gone?: Record<string, string> }[] = [];
+  projects: FakeProject[] = [];
+  // Where each conversation began, by the agent's own id for it, as a session resuming it works there again.
+  readonly conversations = new Map<string, FakePlace>();
+  // Released sessions, which Frontier keeps, with their files, until they are deleted.
+  readonly releasedSessions = new Map<string, FakeSession>();
   readonly calls: { method: string; input: unknown }[] = [];
   readonly createOptions: SessionCreateOptions[] = [];
   readonly released: string[] = [];
@@ -341,11 +384,11 @@ export class FakeInstallation {
   readonly runtimeChanges = listeners<{ id: string; kind: 'added' | 'changed' | 'removed' }>();
   readonly workerChanges = listeners<{ id: string; kind: 'added' | 'changed' | 'removed' }>();
   host: HostRegistration | null = null;
-  // Where every workspace's directory is on its worker, what it holds, and each path a read asked for.
-  slotDirectory = '/repo';
-  slotFiles: Record<string, FakeFile> = {};
+  // What the worker holds, by each file's absolute path, and each path a read asked for.
+  files: Record<string, FakeFile> = {};
   readonly reads: string[] = [];
-  // Why the worker refuses every path of a workspace, as one whose slot it no longer holds does; null where it reads.
+  // Why the worker refuses every path of a session's directory, as where it is gone from the worker; null where it
+  // reads.
   filesUnreachable: string | null = null;
 
   now(): number {
@@ -373,12 +416,13 @@ export class FakeInstallation {
     return { id: worker.id, title: () => worker.title, isConnected: () => worker.connected };
   }
 
-  private workspaceObject(workspace: FakeInstallation['workspaces'][number]) {
-    const slots = () => {
-      const count = workspace.slotCount ?? workspace.holders.length;
-      return Array.from({ length: count }, (_, index) => ({ id: `${workspace.id}#${index + 1}`, directory: this.slotDirectory, display: [], sessionId: workspace.holders[index] ?? null, goneReason: workspace.gone?.[workspace.holders[index] ?? ''] ?? null }));
+  // A project as it was read, as Frontier answers one.
+  private projectObject(project: FakeProject) {
+    return {
+      id: project.id, name: project.name, workerId: project.workerId, directory: project.directory, base: 'main',
+      setupCommands: [], teardownCommands: [], runCommands: [], sparsePaths: [],
+      workspaces: structuredClone(project.workspaces), problem: project.problem ?? null,
     };
-    return { id: workspace.id, name: workspace.name, workerId: workspace.workerId, applicationId: 'github.com/frontierengineer/application-git-worktrees', slotCount: () => workspace.slotCount, slots, problem: () => workspace.problem ?? null };
   }
 
   context(translations: Record<string, string>, extra: Record<string, unknown> = {}): Record<string, unknown> {
@@ -397,31 +441,40 @@ export class FakeInstallation {
           if (installation.createFailure) return installation.createFailure;
           const runtime = installation.runtimes.find((entry) => entry.id === options.runtimeId);
           if (!runtime?.reports[options.workerId]?.ready) return { ok: false, unavailable: true, message: `${runtime?.title ?? 'The runtime'} is not ready on this worker.` };
-          const workspace = installation.workspaces.find((entry) => entry.id === options.workspaceId);
-          if (options.workspaceId && !workspace) return notFound('No such workspace.');
-          const sameWork = workspace?.holders.find((holder) => installation.sessionMap.get(holder)?.options.workName === options.workName);
-          if (workspace && options.workName && sameWork) {
-            return { ok: false, retriable: true, field: 'workName', message: `The session ${sameWork} already has the work ${options.workName} in ${workspace.name}.`, detail: { kind: 'workNameInUse', sessionId: sameWork } };
-          }
-          if (workspace && workspace.slotCount !== null && workspace.holders.length >= workspace.slotCount) {
-            return {
-              ok: false,
-              retriable: true,
-              message: `Every slot of ${workspace.name} on ${workspace.workerId} is held, by ${workspace.holders.join(', ')}. Release one of them first.`,
-              detail: { kind: 'full', workspaceId: workspace.id, workerId: workspace.workerId, slotCount: workspace.slotCount, sessionIds: [...workspace.holders] },
-            };
+          const refused = (field: string, message: string): Failure => ({ ok: false, retriable: false, field, message });
+          if (options.projectId && options.workspaceId) return refused('projectId', 'Name a project or a workspace, not both.');
+          if (options.agentSessionId && (options.projectId || options.workspaceId)) return refused('projectId', 'A session resuming a conversation works where it began.');
+          const id = `session-${installation.counter + 1}`;
+          let place: FakePlace = { projectId: null, workspaceId: null, directory: `/home/me/.frontier/workspaces/${id}`, branch: null };
+          let joined: FakeWorkspace | null = null;
+          if (options.agentSessionId) {
+            place = installation.conversations.get(options.agentSessionId) ?? place;
+            joined = installation.projects.flatMap((project) => project.workspaces).find((workspace) => workspace.id === place.workspaceId) ?? null;
+          } else if (options.projectId) {
+            const project = installation.projects.find((entry) => entry.id === options.projectId);
+            if (!project || project.workerId !== options.workerId) return refused('projectId', `No project ${options.projectId} is on ${options.workerId}.`);
+            const branch = branchOf(project, options.workName);
+            joined = { id: `${project.id}:${branch}`, kind: 'worktree', directory: `/worktrees/${project.id}/${branch}`, branch, sessionIds: [], state: 'ready', problem: null };
+            project.workspaces.push(joined);
+            place = { projectId: project.id, workspaceId: joined.id, directory: joined.directory, branch };
+          } else if (options.workspaceId) {
+            const project = installation.projects.find((entry) => entry.workspaces.some((workspace) => workspace.id === options.workspaceId));
+            joined = project?.workspaces.find((workspace) => workspace.id === options.workspaceId) ?? null;
+            if (!project || !joined || project.workerId !== options.workerId) return refused('workspaceId', `No workspace ${options.workspaceId} is on ${options.workerId}.`);
+            place = { projectId: project.id, workspaceId: joined.id, directory: joined.directory, branch: joined.branch };
           }
           installation.counter += 1;
-          const session = new FakeSession(installation, `session-${installation.counter}`, options);
+          const session = new FakeSession(installation, id, options, place);
           installation.sessionMap.set(session.id, session);
-          workspace?.holders.push(session.id);
+          joined?.sessionIds.push(session.id);
+          if (session.agentId !== null && !installation.conversations.has(session.agentId)) installation.conversations.set(session.agentId, place);
           installation.changed('session', session.id, 'added');
           setTimeout(() => { if (installation.agentModes.length > 0) session.report(installation.agentModes, installation.agentModes[0]!.id); }, installation.reportDelay);
           return ok(session);
         },
         async list() { return ok([...installation.sessionMap.values()]); },
         async get(id: string) {
-          const session = installation.sessionMap.get(id);
+          const session = installation.sessionMap.get(id) ?? installation.releasedSessions.get(id);
           return session ? ok(session) : notFound(`There is no session ${id}.`);
         },
         async release(id: string) {
@@ -429,9 +482,8 @@ export class FakeInstallation {
           if (!session) return notFound(`There is no session ${id}.`);
           if (installation.releaseFailure) return installation.releaseFailure;
           installation.sessionMap.delete(id);
+          installation.releasedSessions.set(id, session);
           installation.released.push(id);
-          const workspace = installation.workspaces.find((entry) => entry.id === session.workspace?.workspaceId);
-          if (workspace) workspace.holders = workspace.holders.filter((holder) => holder !== id);
           installation.changed('session', id, 'removed');
           return ok(undefined);
         },
@@ -453,11 +505,11 @@ export class FakeInstallation {
         },
         onChanged: (handler: Handler<{ id: string; kind: 'added' | 'changed' | 'removed' }>) => installation.workerChanges.add(handler),
       },
-      workspaces: {
-        async list() { return ok(installation.workspaces.map((workspace) => installation.workspaceObject(workspace))); },
+      projects: {
+        async list() { return ok(installation.projects.map((project) => installation.projectObject(project))); },
         async get(id: string) {
-          const workspace = installation.workspaces.find((entry) => entry.id === id);
-          return workspace ? ok(installation.workspaceObject(workspace)) : notFound('No such workspace.');
+          const project = installation.projects.find((entry) => entry.id === id);
+          return project ? ok(installation.projectObject(project)) : notFound(`There is no project ${id}.`);
         },
         onChanged: () => ({ unsubscribe() {} }),
       },

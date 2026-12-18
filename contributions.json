@@ -2,7 +2,7 @@
   "id": "github.com/frontierengineer/application-chat",
   "title": "Chat",
   "color": "#6c5ce7",
-  "description": "Talk with agents. Start a chat on any runtime and worker, in a workspace or without one, and follow every turn as it runs.",
+  "description": "Talk with agents. Start a chat on any runtime and worker, in a project or in a folder of its own, and follow every turn as it runs.",
   "sessions": { "visibility": "public" },
   "surface": {
     "panels": [
@@ -52,13 +52,13 @@
       {
         "id": "file",
         "title": "File",
-        "description": "A file an agent named in a chat, read-only, at the line it named, as the chat's workspace holds it. Opens when a file in a chat's conversation is pressed, its tab named by the file's path.",
+        "description": "A file an agent named in a chat, read-only, at the line it named, as it is in the directory the chat's session works in. Opens when a file in a chat's conversation is pressed, its tab named by the file's path.",
         "icon": [{ "d": "M6 3h8l4 4v14H6z", "kind": "outline" }, { "d": "M14 3v4h4", "kind": "outline" }, { "d": "M9 13h6M9 17h6", "kind": "outline" }],
         "minWidth": 240,
         "minHeight": 160,
         "fields": [
-          { "type": "select", "key": "sessionId", "label": "Session", "description": "The session whose workspace holds the file. A session a chat runs shows as that chat.", "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "sessions" }, "noneLabel": "None", "emptyHint": "There are no sessions yet." },
-          { "type": "text", "key": "path", "label": "File", "description": "The file's path in the session's workspace, or its absolute path on the session's worker." },
+          { "type": "select", "key": "sessionId", "label": "Session", "description": "The session whose directory holds the file. A session a chat runs shows as that chat.", "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "sessions" }, "noneLabel": "None", "emptyHint": "There are no sessions yet." },
+          { "type": "text", "key": "path", "label": "File", "description": "The file's path in the session's directory, or its absolute path on the session's worker." },
           { "type": "number", "key": "line", "label": "Line", "description": "The line shown first, from 1; empty shows the file from its top." }
         ]
       }
@@ -67,7 +67,7 @@
       {
         "id": "new-chat",
         "title": "New chat",
-        "description": "Opens a new chat in a target of the deck shown, where a person writes the first prompt and chooses the runtime, worker, model and workspace."
+        "description": "Opens a new chat in a target of the deck shown, where a person writes the first prompt and chooses the runtime, worker, model and project."
       },
       {
         "id": "start-chat",
@@ -100,7 +100,7 @@
       {
         "id": "release-chat",
         "title": "Release chat",
-        "description": "Stops a chat's agent and frees its workspace slot. The conversation is kept, and the next prompt resumes it.",
+        "description": "Stops a chat's agent. The conversation and the files where it worked are kept, and the next prompt resumes it.",
         "input": [
           { "type": "select", "key": "chat", "label": "Chat", "required": true, "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "chats" }, "emptyHint": "There are no chats yet." }
         ]
@@ -123,7 +123,7 @@
       {
         "id": "create-chat",
         "title": "Create chat",
-        "description": "Starts a chat: a public session on a runtime and worker, optionally in a workspace, recorded in Chat. Input: runtimeId and workerId (strings, required); title (string); chatId (string of 1 to 64 letters, digits, hyphens and underscores: the id the chat takes, refused when a chat has it; one is made when absent); model ({ modelId, settings }); agentDefinitionId (string); workspace, either { workspaceId } for an existing workspace on that worker or { workspaceProvisionerId, name?, base? } to mount one, which Chat unmounts when the chat is released; prompt (a string or prompt content parts) to send at once; wait (boolean, default true): false answers as soon as the chat is recorded, with sessionId null, and starts its agent in the background, the chat's record saying it is starting and, if it does not start, why. Answers { chatId, sessionId, turn: { turnId, queued } or null }."
+        "description": "Starts a chat: a public session on a runtime and worker, in a project or in a folder of its own, recorded in Chat. Input: runtimeId and workerId (strings, required); title (string); chatId (string of 1 to 64 letters, digits, hyphens and underscores: the id the chat takes, refused when a chat has it; one is made when absent); model ({ modelId, settings }); agentDefinitionId (string); projectId (string), a project on that worker, for the chat to work in a new worktree of it, on a branch named from workName (string; Frontier makes it fit for a branch, at most 30 characters, and names one such as carve-lantern when it is absent); or workspaceId (string), a workspace of a project on that worker to share, the project's own checkout or another session's worktree, not both; with neither, the chat works in a folder of its own; every later session of the chat works in the same place; prompt (a string or prompt content parts) to send at once; wait (boolean, default true): false answers as soon as the chat is recorded, with sessionId null, and starts its agent in the background, the chat's record saying it is starting and, if it does not start, why. Answers { chatId, sessionId, turn: { turnId, queued } or null }."
       },
       {
         "id": "prompt-chat",
@@ -133,22 +133,22 @@
       {
         "id": "resume-chat",
         "title": "Resume chat",
-        "description": "Starts a released chat again on a fresh session that continues its conversation, mounting its workspace if needed. Does nothing to a chat that is running. Input: chatId (string), wait (boolean, default true): false answers at once, with sessionId null, and starts it in the background. Answers { sessionId }."
+        "description": "Starts a released chat again on a fresh session that continues its conversation, in the workspace of its project, or the folder of its own, it worked in before. Does nothing to a chat that is running. Input: chatId (string), wait (boolean, default true): false answers at once, with sessionId null, and starts it in the background. Answers { sessionId }."
       },
       {
         "id": "release-chat",
         "title": "Release chat",
-        "description": "Stops a chat's agent, ends its session and frees its workspace slot, keeping the conversation so the chat can resume. Input: chatId (string). Answers { released }, false when it was not running."
+        "description": "Stops a chat's agent and ends its session, keeping the conversation and the files where it worked so the chat can resume. Input: chatId (string). Answers { released }, false when it was not running."
       },
       {
         "id": "remove-chat",
         "title": "Remove chat",
-        "description": "Releases a chat and removes it from Chat. Its workspace and the agent's own record of the conversation stay. Input: chatId (string). Answers { removed: true }."
+        "description": "Releases a chat and removes it from Chat. Its session, with the worktree or folder it worked in, and the agent's own record of the conversation stay until that session is deleted. Input: chatId (string). Answers { removed: true }."
       },
       {
         "id": "list-chats",
         "title": "List chats",
-        "description": "Every chat in Chat, most recently prompted first, each with its id, title, runtimeId, workerId, workspace, model, sessionId (null when released), agentSessionId, createdAt, lastPromptAt and releasedAt. Input: none. Answers { chats }."
+        "description": "Every chat in Chat, most recently prompted first, each with its id, title, runtimeId, workerId, project ({ projectId, title, workspaceId, branch, workName }, or null for a chat in a folder of its own), model, sessionId (null when released), agentSessionId, createdAt, lastPromptAt and releasedAt. Input: none. Answers { chats }."
       }
     ]
   }

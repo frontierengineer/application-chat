@@ -8,7 +8,7 @@ import type {
   Worker,
 } from '../../../application';
 import { type Target, fieldsOf, fieldsOfNew, inTarget, onChatShown, openFile, openInChat, requestFor, requestForNew } from '../link.ts';
-import { type ChatPrompt, type ChatRecord, type PromptChatOutput, SEEN_MILLISECONDS, applicationId, chatKey, newId, seenKey } from '../shared.ts';
+import { type ChatPrompt, type ChatRecord, type PromptChatOutput, SEEN_MILLISECONDS, applicationId, chatKey, newId, projectLabel, seenKey } from '../shared.ts';
 import { losesRules, spokenPrompt } from '../spoken.ts';
 import { failure, text } from '../text.ts';
 import { type ChatHandle, Conversation, type ConversationHost, type Width } from './conversation.ts';
@@ -375,7 +375,7 @@ export class ChatApp {
     const t = this.t;
     const now = Date.now();
     const matches = (value: string) => this.filter === '' || value.toLowerCase().includes(this.filter);
-    const chats = this.sortedChats().filter((chat) => matches(`${chat.title} ${this.runtimeTitle(chat.runtimeId)} ${chat.workspace?.title ?? ''}`));
+    const chats = this.sortedChats().filter((chat) => matches(`${chat.title} ${this.runtimeTitle(chat.runtimeId)} ${projectLabel(chat.project) ?? ''}`));
     const chatSessions = new Set([...this.chats.values()].map((chat) => chat.sessionId).filter(Boolean));
     const others = [...this.sessions.values()].filter((session) => !chatSessions.has(session.id) && session.visibility === 'public' && matches(this.runtimeTitle(session.runtimeId)));
     const entry = (selection: Selection, title: string, meta: string, state: State) => {
@@ -393,7 +393,7 @@ export class ChatApp {
     if (chats.length > 0) {
       children.push(h('ul', { role: 'list' }, ...chats.map((chat) => {
         const session = chat.sessionId ? this.sessions.get(chat.sessionId) ?? null : null;
-        const meta = [this.runtimeTitle(chat.runtimeId), chat.workspace?.title, ago(chat.lastPromptAt ?? chat.createdAt, now, this.language)].filter(Boolean).join(' · ');
+        const meta = [this.runtimeTitle(chat.runtimeId), projectLabel(chat.project), ago(chat.lastPromptAt ?? chat.createdAt, now, this.language)].filter(Boolean).join(' · ');
         return entry({ kind: 'chat', id: chat.id }, chat.title, meta, this.stateOf(session, chat));
       })));
     }
@@ -460,7 +460,7 @@ export class ChatApp {
         title: () => chat.title,
         runtimeId: chat.runtimeId,
         workerId: chat.workerId,
-        meta: () => [this.t('conversation.on_worker', { runtime: this.runtimeTitle(chat.runtimeId), worker: this.workerTitle(chat.workerId) }), chat.workspace?.title ?? this.t('conversation.no_workspace')].join(' · '),
+        meta: () => [this.t('conversation.on_worker', { runtime: this.runtimeTitle(chat.runtimeId), worker: this.workerTitle(chat.workerId) }), projectLabel(chat.project) ?? this.t('conversation.no_project')].join(' · '),
         session,
         models: () => this.runtimes.find((runtime) => runtime.id === chat.runtimeId)?.on(chat.workerId)?.models ?? [],
         prompt: async (prompt: ChatPrompt, spoken: boolean) => {

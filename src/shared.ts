@@ -2,9 +2,20 @@ import type { PromptContentPart, RuntimeModelSelection, SessionUsage } from '../
 
 export const applicationId = 'github.com/frontierengineer/application-chat';
 
-export interface ChatWorkspace {
-  workspaceId: string;
+// The project a chat works in, and its workspace there: the worktree made for the chat's first session, on a branch
+// named from the work name, or a workspace of the project the chat shares, its own checkout or another session's
+// worktree. Every session the chat starts afterwards works in that same workspace.
+export interface ChatProject {
+  projectId: string;
+  // The project's name as the chat was started.
   title: string;
+  // null until the chat's first session is made in a new worktree of the project.
+  workspaceId: string | null;
+  // The worktree's branch, as Frontier named it; null in the project's own checkout, and until it is known.
+  branch: string | null;
+  // What the person named the chat's work, which its new worktree's branch is named from; null where Frontier names
+  // it, or the chat shares a workspace.
+  workName: string | null;
 }
 
 export interface ChatRecord {
@@ -12,7 +23,9 @@ export interface ChatRecord {
   title: string;
   runtimeId: string;
   workerId: string;
-  workspace: ChatWorkspace | null;
+  // null for a chat that works in a folder of its own. Absent from a record kept before Frontier had projects, whose
+  // sessions resume where their conversation began.
+  project?: ChatProject | null;
   model: RuntimeModelSelection | null;
   agentDefinitionId: string | null;
   sessionId: string | null;
@@ -40,16 +53,6 @@ export interface ChatUsage extends SessionUsage {
 
 export type ChatPrompt = string | readonly PromptContentPart[];
 
-export interface WorkspaceChoice {
-  workspaceId: string;
-}
-
-// What a chat's work in its slot of a workspace goes by, so every session the chat starts, resumed or not,
-// continues the same work there (a git workspace names its branch from it).
-export function workNameOf(chatId: string): string {
-  return `chat-${chatId}`;
-}
-
 export interface CreateChatInput {
   // The id the chat takes, chosen by a view that opened its tab first; one is made when absent.
   chatId?: string;
@@ -58,7 +61,11 @@ export interface CreateChatInput {
   title?: string;
   model?: RuntimeModelSelection;
   agentDefinitionId?: string;
-  workspace?: WorkspaceChoice;
+  // A new worktree of this project, its branch named from workName, or Frontier's own name without one.
+  projectId?: string;
+  workName?: string;
+  // Or this workspace of a project, shared: the project's own checkout or another session's worktree.
+  workspaceId?: string;
   prompt?: ChatPrompt;
   // false answers once the chat is recorded and starts its agent in the background.
   wait?: boolean;
@@ -136,4 +143,11 @@ export function titleFrom(prompt: ChatPrompt | undefined, fallback: string): str
 export function newId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+// Where a chat works, as a person reads it: its project, and the worktree's branch once it is known; null for a chat
+// that works in a folder of its own.
+export function projectLabel(project: ChatProject | null | undefined): string | null {
+  if (!project) return null;
+  return project.branch ? `${project.title} · ${project.branch}` : project.title;
 }
