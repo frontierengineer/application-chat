@@ -120,14 +120,6 @@ export function chatKey(chatId: string): string {
   return `chats/${chatId}`;
 }
 
-// Written while a view shows the chat to a person, so its finished turns need no notification, and at 0 once it no
-// longer does.
-export function seenKey(chatId: string): string {
-  return `seen/${chatId}`;
-}
-
-// How long a view's mark that it shows a chat holds; a view writes it again well within this.
-export const SEEN_MILLISECONDS = 30_000;
 
 export function promptText(prompt: ChatPrompt): string {
   if (typeof prompt === 'string') return prompt;

@@ -241,22 +241,15 @@ test('a chat that does not start in the background keeps why, and prompt-chat wi
   assert.deepEqual(installation.sessionMap.get(chat.sessionId as string)?.prompts, ['Hello again']);
 });
 
-test('a turn that ends while no view shows its chat raises a notification; one that ends while a view shows it raises none', async () => {
+test('a turn that ends raises no notification, the chat on screen or not', async () => {
   const { installation, call } = setup();
   const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', title: 'Tidy', prompt: 'Tidy the README' }));
   const session = installation.sessionMap.get(created.sessionId as string)!;
   session.finish(created.turn!.turnId);
-  await until(() => installation.notified.length === 1, 'the notification');
-  assert.deepEqual(installation.notified[0], { title: 'Tidy: the agent finished', body: 'It waits for your next prompt in Chat.', priority: 'normal', key: created.chatId }, 'one Notification a chat, its newest');
-  await installation.store.putJson({ key: `seen/${created.chatId}`, value: { at: Date.now() } });
   const sent = value(await call<PromptChatOutput>('prompt-chat', { chatId: created.chatId, prompt: 'And the changelog' }));
   session.finish(sent.turnId as string);
   await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.equal(installation.notified.length, 1, 'a chat on screen is not notified');
-  await installation.store.putJson({ key: `seen/${created.chatId}`, value: { at: 0 } });
-  const last = value(await call<PromptChatOutput>('prompt-chat', { chatId: created.chatId, prompt: 'And the licence' }));
-  session.finish(last.turnId as string);
-  await until(() => installation.notified.length === 2, 'the notification of a chat just left');
+  assert.deepEqual(installation.notified, []);
 });
 
 test('create-chat takes the id a view opened the chat\'s tab on, and refuses one that is no id or that a chat has', async () => {

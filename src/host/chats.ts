@@ -15,12 +15,10 @@ import {
   type ChatRecord,
   type CreateChatOutput,
   type PromptChatOutput,
-  SEEN_MILLISECONDS,
   chatKey,
   keptUsage,
   latestUsage,
   newId,
-  seenKey,
   startsAfresh,
   titleFrom,
 } from '../shared.ts';
@@ -204,7 +202,6 @@ function followTurns(context: MethodCallContext, chatId: string, session: Sessio
       if (turns.rulesTurn === event.turnId) void update(context, chatId, (current) => ({ ...current, spokenRules: null }));
     }
     if (event.usage !== null) keepUsage(context, chatId, session, turns, event.usage);
-    void notifyFinished(context, chatId, event.stopReason, event.error);
   });
   turns.unsubscribe = () => subscription.unsubscribe();
   return turns;
@@ -214,21 +211,6 @@ function unfollow(chatId: string, sessionId: string | null): void {
   if (sessionId === null) return;
   followed.get(`${chatId} ${sessionId}`)?.unsubscribe();
   followed.delete(`${chatId} ${sessionId}`);
-}
-
-async function notifyFinished(context: MethodCallContext, chatId: string, stopReason: string | null, error: string | null): Promise<void> {
-  const seen = await context.store.getJson<{ at: number }>(seenKey(chatId));
-  if (seen.ok && seen.value && Date.now() - seen.value.at < SEEN_MILLISECONDS) return;
-  const loaded = await loadChat(context, chatId);
-  if ('ok' in loaded) return;
-  const done = stopReason === 'end_turn';
-  const created = await context.notifications.create({
-    title: t(context, done ? 'notify.finished' : 'notify.stopped', { title: loaded.chat.title }),
-    body: error ?? t(context, done ? 'notify.finished_body' : 'notify.stopped_body'),
-    priority: 'normal',
-    key: chatId,
-  });
-  if (!created.ok) void context.logger.warn('A finished turn was not notified', { chatId, reason: created.message });
 }
 
 // The conversation the rules for real time are held in: the agent's own id for it, so a chat resumed on another session

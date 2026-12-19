@@ -614,14 +614,10 @@ test('with no Target in its Deck, a Chat panel a person placed shows what is cho
   await page.getByRole('heading', { name: 'Chats' }).waitFor();
   await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).click();
   await startChat(page, 'Check on the nightly build');
-  const nightly = await chatIdOf(page, 'Check on the nightly build');
-  const seenAt = () => page.evaluate<number | null>(`(async () => (await window.installation.store.getJson('seen/' + ${JSON.stringify(nightly)})).value?.at ?? null)()`);
   await page.getByRole('button', { name: 'Back to chats' }).click();
   await page.getByRole('heading', { name: 'Chats' }).waitFor();
-  await eventually(async () => await seenAt() === 0, 'the chat to be marked as no longer shown, so its turns are notified');
   await page.locator('.chat-list button.entry').first().click();
   await page.locator('.conversation-header h2', { hasText: 'Check on the nightly build' }).waitFor();
-  await eventually(async () => ((await seenAt()) ?? 0) > 0, 'the chat to be marked as shown');
   assert.deepEqual(await openedIn(page), [], 'a panel outside every Target opens nothing');
   assert.equal(await page.evaluate<number>('window.deck.instances.length'), 1);
   assert.deepEqual(await page.evaluate<string[]>('window.deck.titled.map((each) => each.title)'), ['', 'New chat', 'Check on the nightly build', '', 'Check on the nightly build'], 'its tab says what it shows, and its panel\'s title while it shows its list');
