@@ -26,6 +26,7 @@ installation.runtimes[1]!.reports.w2 = { ready: false, reason: 'OpenCode is not 
 const frontier = fakeProject('frontier', 'w1', '/repo', ['fix-login', 'old-branch']);
 frontier.workspaces[1]!.sessionIds.push('session-elsewhere');
 frontier.workspaces[2]!.problem = 'Its directory is gone from Laptop.';
+frontier.setupCommands = ['npm ci'];
 installation.projects.push(frontier, { ...fakeProject('gone', 'w1', '/gone'), problem: 'Its directory is gone from Laptop.' });
 
 function live(): { session: FakeSession; turnId: string } | undefined {
@@ -232,7 +233,8 @@ function surfaceContext(type: SurfaceType, self: Instance): SurfaceContext & { l
 
 Object.assign(window, {
   installation,
-  surfacePreferences: { get: (key: string) => preferences.get(key) ?? null },
+  // What the Surface keeps for Chat, as a person left it: set before a view mounts, it is what that view finds.
+  surfacePreferences: { get: (key: string) => preferences.get(key) ?? null, set: (key: string, value: unknown) => void preferences.set(key, structuredClone(value)) },
   clipboard,
   toasts,
   modalAnswers,

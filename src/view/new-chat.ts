@@ -6,16 +6,25 @@ import type {
   Project,
   ProjectWorkspace,
   Runtime,
+  RuntimeOnWorker,
   SurfaceContext,
   Worker,
 } from '../../../application';
 import { type CreateChatInput, type CreateChatOutput, applicationId } from '../shared.ts';
-import { ds, fill, h, icon, info, say } from './dom.ts';
+import { ds, h, icon, info, say } from './dom.ts';
 import type { ViewEnvironment } from './environment.ts';
 
+// What a Surface last started a chat with, so its next new chat starts the same and most need only a prompt: the
+// worker, the runtime and the model on it, and the project and where in it. A form not sent keeps nothing.
 export interface NewChatDefaults {
   runtimeId?: string;
   workerId?: string;
+  // The model of that runtime, and its settings; null for the agent's default.
+  model?: { modelId: string; settings: FieldValues } | null;
+  // '' for no project.
+  projectId?: string;
+  // A new worktree, or the project's own checkout. Another session's worktree is not kept, as it comes and goes.
+  workIn?: 'new' | 'checkout';
 }
 
 export interface NewChatHost extends ViewEnvironment {
@@ -89,20 +98,26 @@ export class NewChatForm {
   private workerId = '';
   private modelId = '';
   private settings: FieldValues = {};
-  private projectMode: 'none' | 'project' = 'none';
+  // '' for no project.
+  private projectId = '';
+  // '' for a new worktree of the project, or the id of a workspace of it to share.
+  private workspaceId = '';
+  // The Surface's last choices are taken once, as the form first loads; after that the form keeps the person's own.
+  private remembered = false;
   private busy = false;
   private readonly prompt = h('textarea', { name: 'prompt', rows: '5' });
   private readonly title = h('input', { type: 'text', name: 'title' });
-  private readonly readiness = h('div', { class: 'message', 'data-tone': 'warning', role: 'status' });
+  private readonly readiness = h('div', { class: 'readiness', role: 'status' });
+  private readonly setup = h('p', { class: 'setup' });
   private readonly problem = h('div', { class: 'message', 'data-tone': 'danger', role: 'alert' });
-  private readonly summaryText = h('span', { class: 'summary-text' });
+  // Where it runs and which agent, in that order, as a person settles them: the worker first, since it decides
+  // which projects and which ready runtimes there are.
+  private readonly pickers = h('div', { class: 'pickers' });
   private readonly options = h('details', { class: 'options' });
   private readonly optionsBody = h('div', { class: 'grid' });
-  private readonly projectBody = h('fieldset', {});
   private readonly start = h('button', { type: 'submit', 'data-variant': 'primary' });
   private readonly form: HTMLFormElement;
   private readonly project = h('select', { name: 'project' });
-  // A new worktree of the project, as '', or the id of a workspace of it to share.
   private readonly workspace = h('select', { name: 'workspace' });
   private readonly workName = h('input', { type: 'text', name: 'workName', maxlength: '30', autocomplete: 'off', spellcheck: 'false' });
   private readonly definition = h('select', { name: 'agentDefinition' });
@@ -120,16 +135,22 @@ export class NewChatForm {
     this.definitionField = searchable(this.definition, t('new.find'), t('new.no_match'));
     this.projectField = searchable(this.project, t('new.find'), t('new.no_match'));
     this.project.addEventListener('change', () => {
-      this.workspace.value = '';
+      this.projectId = this.project.value;
+      this.workspaceId = '';
       this.draw();
     });
-    this.workspace.addEventListener('change', () => this.draw());
-    this.options.append(h('summary', info(t('new.options'), t('info.options')), h('strong', {}, t('new.options')), this.summaryText), this.optionsBody, this.projectBody);
+    this.workspace.addEventListener('change', () => {
+      this.workspaceId = this.workspace.value;
+      this.draw();
+    });
+    this.options.append(h('summary', info(t('new.more_options'), t('info.options')), h('strong', {}, t('new.more_options'))), this.optionsBody);
     this.form = h('form', { 'aria-labelledby': 'new-chat-heading' },
       h('h2', { id: 'new-chat-heading' }, t('new.heading')),
       h('p', { class: 'lead' }, t('new.lead')),
       field(t('new.prompt'), this.prompt, t('info.prompt')),
+      this.pickers,
       this.readiness,
+      this.setup,
       this.options,
       this.problem,
       ds('frontier-row', { justify: 'end' },
@@ -180,6 +201,10 @@ export class NewChatForm {
     const failed = [runtimes, workers].find((answer) => !answer.ok);
     this.problem.textContent = failed && !failed.ok ? failed.message : '';
     this.chooseDefaults();
+    if (!this.remembered && this.data.runtimes.length > 0 && this.data.workers.length > 0) {
+      this.remembered = true;
+      this.rememberChoices();
+    }
     this.draw();
   }
 
@@ -215,6 +240,21 @@ export class NewChatForm {
     this.workerId = workerId || connected[0]?.id || this.data.workers[0]?.id || '';
   }
 
+  // The model, project and place in it this Surface last started a chat with, where the worker and runtime chosen
+  // still offer them; a project that cannot be worked in now, or one on another worker, leaves the chat in none.
+  private rememberChoices(): void {
+    const saved = this.host.defaults();
+    if (saved.model && saved.runtimeId === this.runtimeId && this.offered(saved.model.modelId)) {
+      this.modelId = saved.model.modelId;
+      this.settings = { ...saved.model.settings };
+    }
+    const project = this.projectsHere().find((entry) => entry.id === saved.projectId && entry.problem === null);
+    if (!project) return;
+    this.projectId = project.id;
+    const checkout = project.workspaces.find((workspace) => workspace.kind === 'checkout' && workspace.problem === null);
+    this.workspaceId = saved.workIn === 'checkout' && checkout ? checkout.id : '';
+  }
+
   private runtime(): Runtime | null {
     return this.data.runtimes.find((runtime) => runtime.id === this.runtimeId) ?? null;
   }
@@ -225,6 +265,28 @@ export class NewChatForm {
 
   private versions(): { label: string; versions: AvailableModelVersion[] }[] {
     return this.runtime()?.on(this.workerId)?.models ?? [];
+  }
+
+  private version(): AvailableModelVersion | null {
+    return this.versions().flatMap((group) => group.versions).find((entry) => entry.id === this.modelId) ?? null;
+  }
+
+  private offered(modelId: string): boolean {
+    return this.versions().some((group) => group.versions.some((version) => version.id === modelId));
+  }
+
+  private projectsHere(): Project[] {
+    return this.data.projects.filter((project) => project.workerId === this.workerId);
+  }
+
+  // Another worker keeps the runtime, the model where it offers it too, and the project where it has it.
+  private chooseWorker(workerId: string): void {
+    this.workerId = workerId;
+    if (this.modelId !== '' && !this.offered(this.modelId)) {
+      this.modelId = '';
+      this.settings = {};
+    }
+    this.draw();
   }
 
   private draw(): void {
@@ -240,9 +302,17 @@ export class NewChatForm {
       return;
     }
     if (!this.body.contains(this.form)) this.body.replaceChildren(this.form);
+    // A control drawn again takes the keyboard back where its old self had it.
+    const active = document.activeElement;
+    const focused = active instanceof HTMLElement && this.pickers.contains(active) ? active.getAttribute('name') : null;
     const runtime = this.runtime();
     const worker = this.worker();
     const report = runtime?.on(this.workerId) ?? null;
+    // An offline worker is shown, with why, and cannot be chosen; one already chosen stays shown as it is.
+    const workerSelect = h('select', { name: 'worker' },
+      ...this.data.workers.map((entry) => h('option', { value: entry.id, selected: entry.id === this.workerId, disabled: !entry.isConnected() && entry.id !== this.workerId },
+        entry.isConnected() ? entry.title() : t('new.worker_offline', { worker: entry.title() }))));
+    workerSelect.addEventListener('change', () => this.chooseWorker(workerSelect.value));
     const runtimeSelect = h('select', { name: 'runtime' },
       ...this.data.runtimes.map((entry) => {
         const state = entry.on(this.workerId);
@@ -255,16 +325,11 @@ export class NewChatForm {
       this.settings = {};
       this.draw();
     });
-    const workerSelect = h('select', { name: 'worker' },
-      ...this.data.workers.map((entry) => h('option', { value: entry.id, selected: entry.id === this.workerId },
-        entry.isConnected() ? entry.title() : t('new.worker_offline', { worker: entry.title() }))));
-    workerSelect.addEventListener('change', () => {
-      this.workerId = workerSelect.value;
+    const groups = this.versions();
+    if (this.modelId !== '' && !this.offered(this.modelId)) {
       this.modelId = '';
       this.settings = {};
-      this.draw();
-    });
-    const groups = this.versions();
+    }
     const modelSelect = h('select', { name: 'model' },
       h('option', { value: '', selected: this.modelId === '' }, t('new.default_model')),
       ...groups.map((group) => h('optgroup', { label: group.label },
@@ -274,7 +339,7 @@ export class NewChatForm {
       this.settings = {};
       this.draw();
     });
-    const version = groups.flatMap((group) => group.versions).find((entry) => entry.id === this.modelId);
+    const version = this.version();
     const settingFields = (version?.settings ?? []).map((setting) => {
       const input = settingInput(setting, this.settings[setting.key]);
       input.addEventListener('change', () => {
@@ -283,55 +348,63 @@ export class NewChatForm {
       });
       return field(setting.label, input, setting.description || t('info.setting'), null, setting.description ? { text: setting.description, label: this.host.t('new.about_setting', { setting: setting.label }) } : null);
     });
-    this.definition.replaceChildren(
-      h('option', { value: '' }, t('new.default_definition')),
-      ...this.data.definitions.filter((entry) => entry.id !== 'default').map((entry) => h('option', { value: entry.id }, entry.title)));
-    this.optionsBody.replaceChildren(
-      field(t('new.runtime'), runtimeSelect, t('info.runtime')),
+    this.pickers.replaceChildren(
       field(t('new.worker'), workerSelect, t('info.worker')),
+      ...this.drawProject(),
+      field(t('new.runtime'), runtimeSelect, t('info.runtime')),
       field(t('new.model'), searchable(modelSelect, t('new.find_model'), t('new.no_model')), t('info.model'), groups.length === 0 ? t('new.no_models') : null),
       ...settingFields,
+    );
+    const definition = this.definition.value;
+    this.definition.replaceChildren(
+      h('option', { value: '', selected: definition === '' }, t('new.default_definition')),
+      ...this.data.definitions.filter((entry) => entry.id !== 'default').map((entry) => h('option', { value: entry.id, selected: entry.id === definition }, entry.title)));
+    this.optionsBody.replaceChildren(
       field(t('new.definition'), this.definitionField, t('info.definition')),
       field(t('new.title'), this.title, t('info.title')),
     );
-    this.drawProject();
+    this.drawReadiness(runtime, worker, report);
+    const project = this.chosenProject();
+    const setupCommands = project !== null && this.workspaceId === '' ? project.setupCommands : [];
+    this.setup.textContent = setupCommands.length > 0 ? t('new.setup_runs', { commands: setupCommands.join(' · ') }) : '';
     const ready = report?.ready ?? false;
-    this.readiness.replaceChildren();
-    if (runtime && worker && !worker.isConnected()) {
-      this.readiness.append(t('new.worker_disconnected', { worker: worker.title() }));
-    } else if (runtime && worker && report && !report.ready) {
-      this.readiness.append(t('new.not_ready', { runtime: runtime.title, worker: worker.title(), reason: report.reason ?? '' }));
-    } else if (runtime && worker && !report) {
-      this.readiness.append(t('new.not_reported', { runtime: runtime.title, worker: worker.title() }));
-    }
-    if (!ready) this.options.open = true;
-    this.summaryText.textContent = t('new.summary', {
-      runtime: runtime?.title ?? '',
-      worker: worker?.title() ?? '',
-      model: version?.label ?? t('new.default_model'),
-      project: this.projectSummary(),
-    });
     this.start.disabled = this.busy || !ready || !worker?.isConnected();
     this.start.setAttribute('aria-busy', String(this.busy));
+    if (focused !== null) this.pickers.querySelector<HTMLElement>(`[name="${focused}"]`)?.focus();
+  }
+
+  // Whether the runtime chosen can run a turn on the worker chosen, known before the prompt is sent: ready, or why
+  // not in the runtime's own words, with the connected workers where it is ready, to move the chat to one of them.
+  private drawReadiness(runtime: Runtime | null, worker: Worker | null, report: RuntimeOnWorker | null): void {
+    const t = this.host.t;
+    this.readiness.removeAttribute('data-tone');
+    if (runtime === null || worker === null) {
+      this.readiness.replaceChildren();
+      return;
+    }
+    if (worker.isConnected() && report?.ready) {
+      this.readiness.replaceChildren(ds('frontier-badge', { 'data-tone': 'success' }, t('new.state_ready_badge')), h('p', {}, t('new.ready', { runtime: runtime.title, worker: worker.title() })));
+      return;
+    }
+    this.readiness.setAttribute('data-tone', 'warning');
+    const said = !worker.isConnected()
+      ? t('new.worker_disconnected', { worker: worker.title() })
+      : report
+        ? t('new.not_ready', { runtime: runtime.title, worker: worker.title(), reason: report.reason ?? '' })
+        : t('new.not_reported', { runtime: runtime.title, worker: worker.title() });
+    const elsewhere = this.data.workers.filter((entry) => entry.id !== worker.id && entry.isConnected() && this.readyOn(runtime, entry.id));
+    const where = elsewhere.length > 0 ? t('new.ready_elsewhere', { runtime: runtime.title, workers: elsewhere.map((entry) => entry.title()).join(', ') }) : '';
+    const moves = elsewhere.map((entry) => h('button', { type: 'button', 'data-size': 'small', ...info(t('new.use_worker', { worker: entry.title() }), t('info.use_worker')), onclick: () => this.chooseWorker(entry.id) }, t('new.use_worker', { worker: entry.title() })));
+    this.readiness.replaceChildren(h('p', {}, [said, where].filter((part) => part !== '').join(' ')), ...(moves.length > 0 ? [ds('frontier-row', { gap: '2', wrap: true }, ...moves)] : []));
   }
 
   // The project chosen, and the workspace of it chosen, when the chat is to work in a project.
   private chosenProject(): Project | null {
-    if (this.projectMode !== 'project') return null;
-    return this.data.projects.find((project) => project.id === this.project.value && project.workerId === this.workerId) ?? null;
+    return this.projectsHere().find((project) => project.id === this.projectId && project.problem === null) ?? null;
   }
 
   private chosenWorkspace(): ProjectWorkspace | null {
-    return this.chosenProject()?.workspaces.find((workspace) => workspace.id === this.workspace.value) ?? null;
-  }
-
-  private projectSummary(): string {
-    const t = this.host.t;
-    const project = this.chosenProject();
-    if (project === null) return t('new.no_project');
-    const workspace = this.chosenWorkspace();
-    if (workspace === null) return t('new.summary_new_worktree', { project: project.name });
-    return `${project.name} · ${workspace.branch ?? t('new.checkout')}`;
+    return this.chosenProject()?.workspaces.find((workspace) => workspace.id === this.workspaceId && workspace.problem === null) ?? null;
   }
 
   // A project, or a workspace of one, that cannot be worked in now is shown with why, and cannot be chosen.
@@ -339,46 +412,34 @@ export class NewChatForm {
     return h('option', { value, disabled: problem !== null, selected }, problem === null ? label : `${label} · ${problem}`);
   }
 
-  // Where the agent works: in a folder of its own, or in a project on the chosen worker, in a new worktree on a branch
-  // named from the work name, or in a workspace of the project already there, shared.
-  private drawProject(): void {
+  // Where the agent works: in no project, in a folder of its own; or in a project on the chosen worker, in a new
+  // worktree on a branch from the project's base, named from the work name, or in a workspace of the project already
+  // there, shared. A worker with no project says so behind a question mark beside the field's label.
+  private drawProject(): HTMLElement[] {
     const t = this.host.t;
-    const projects = this.data.projects.filter((project) => project.workerId === this.workerId);
-    const chosen = this.project.value;
-    this.project.replaceChildren(...projects.map((project) => NewChatForm.option(project.id, project.name, project.problem, project.id === chosen)));
+    const projects = this.projectsHere();
     const usable = projects.filter((project) => project.problem === null);
-    if (!usable.some((project) => project.id === this.project.value) && usable[0]) this.project.value = usable[0].id;
-    if (this.projectMode === 'project' && usable.length === 0) this.projectMode = 'none';
-    const project = usable.find((entry) => entry.id === this.project.value) ?? null;
-    const shared = this.workspace.value;
+    if (!usable.some((project) => project.id === this.projectId)) this.projectId = '';
+    this.project.replaceChildren(
+      h('option', { value: '', selected: this.projectId === '' }, t('new.no_project')),
+      ...projects.map((project) => NewChatForm.option(project.id, project.name, project.problem, project.id === this.projectId)),
+    );
+    this.project.value = this.projectId;
+    const fields = [field(t('new.project'), this.projectField, t('info.project'), null, usable.length === 0 ? { text: t('new.no_projects'), label: t('new.about_project') } : null)];
+    const project = this.chosenProject();
+    if (project === null) {
+      this.workspaceId = '';
+      return fields;
+    }
+    if (this.chosenWorkspace() === null) this.workspaceId = '';
     this.workspace.replaceChildren(
-      h('option', { value: '', selected: shared === '' }, t('new.new_worktree')),
-      ...(project?.workspaces ?? []).map((workspace) => NewChatForm.option(workspace.id, workspace.branch ?? t('new.checkout'), workspace.problem, workspace.id === shared)),
+      h('option', { value: '', selected: this.workspaceId === '' }, t('new.new_branch_from', { base: project.base })),
+      ...project.workspaces.map((workspace) => NewChatForm.option(workspace.id, workspace.branch ?? t('new.checkout'), workspace.problem, workspace.id === this.workspaceId)),
     );
-    if (this.workspace.selectedOptions[0]?.disabled !== false) this.workspace.value = '';
-    const radio = (mode: 'none' | 'project', label: string, disabled: boolean) => {
-      const input = h('input', { type: 'radio', name: 'projectMode', value: mode, checked: this.projectMode === mode, disabled });
-      input.addEventListener('change', () => {
-        this.projectMode = mode;
-        this.draw();
-      });
-      return h('label', {}, input, ` ${label}`);
-    };
-    // A worker with no project says so behind a question mark beside the legend, not in a line of its own.
-    const question = usable.length === 0 ? about('project-mode', t('new.no_projects'), t('new.about_project')) : null;
-    const choices = ds('frontier-row', { wrap: true, gap: '4', role: 'radiogroup', 'aria-labelledby': 'project-legend', 'aria-describedby': question?.popover.id, ...info(t('new.project'), t('info.project_mode')) },
-      radio('none', t('new.no_project'), false),
-      radio('project', t('new.a_project'), usable.length === 0),
-    );
-    const inProject = this.projectMode === 'project';
-    const fresh = inProject && this.workspace.value === '';
-    fill(this.projectBody,
-      h('legend', { id: 'project-legend' }, h('span', { class: 'field-label' }, t('new.project'), question?.button, question?.popover)),
-      choices,
-      inProject ? field(t('new.project'), this.projectField, t('info.project')) : null,
-      inProject ? field(t('new.project_workspace'), this.workspace, t('info.project_workspace')) : null,
-      fresh ? field(t('new.work_name'), this.workName, t('info.work_name'), t('new.work_name_help')) : null,
-    );
+    this.workspace.value = this.workspaceId;
+    fields.push(field(t('new.project_workspace'), this.workspace, t('info.project_workspace')));
+    if (this.workspaceId === '') fields.push(field(t('new.work_name'), this.workName, t('info.work_name'), t('new.work_name_help')));
+    return fields;
   }
 
   private async submit(): Promise<void> {
@@ -392,7 +453,10 @@ export class NewChatForm {
     const prompt = this.prompt.value;
     const input: CreateChatInput = { chatId: this.host.chatId, runtimeId: this.runtimeId, workerId: this.workerId, prompt, wait: false };
     if (this.title.value.trim() !== '') input.title = this.title.value.trim();
-    if (this.modelId !== '') input.model = { modelId: this.modelId, settings: this.settings };
+    // Only the settings this model has go with it, though the Surface kept others for one it had before.
+    const keys = new Set((this.version()?.settings ?? []).map((setting) => setting.key));
+    const settings: FieldValues = Object.fromEntries(Object.entries(this.settings).filter(([key]) => keys.has(key)));
+    if (this.modelId !== '') input.model = { modelId: this.modelId, settings };
     if (this.definition.value !== '') input.agentDefinitionId = this.definition.value;
     const project = this.chosenProject();
     const workspace = this.chosenWorkspace();
@@ -407,7 +471,13 @@ export class NewChatForm {
     const answer = await this.host.context.methods.call<CreateChatOutput>(applicationId, 'create-chat', input as unknown as Record<string, unknown>);
     this.busy = false;
     if (answer.ok) {
-      this.host.saveDefaults({ runtimeId: this.runtimeId, workerId: this.workerId });
+      this.host.saveDefaults({
+        runtimeId: this.runtimeId,
+        workerId: this.workerId,
+        model: this.modelId === '' ? null : { modelId: this.modelId, settings },
+        projectId: project?.id ?? '',
+        workIn: workspace?.kind === 'checkout' ? 'checkout' : 'new',
+      });
       this.prompt.value = '';
       this.title.value = '';
       this.workName.value = '';

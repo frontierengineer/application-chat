@@ -7,8 +7,14 @@ Applications, written against Frontier's Application Interface
 ## What it does
 
 Chat contributes four **panels** a person places in a deck. **Chats** lists
-the chats and the other public sessions, to find one by its words and start a
-new one; it fits 240 by 320. It opens what is pressed in it, so it is never
+the chats and the other public sessions, to find one by its words, its
+runtime, worker or project, and start a new one; it fits 240 by 320. It lists
+the chats in a group per project, each headed by the project's name as it is
+now, with the chats in no project in a group after them; or, as the person
+chooses under List by, all of them by when each was last active or was
+created, or in a group per runtime or per worker. In a group the most recently
+active chat comes first, and a chat's line leaves out what its group says. The
+Surface keeps the choice. It opens what is pressed in it, so it is never
 itself in a target, the area of a deck a person marks for what opens. **Chat**
 shows one chat, its conversation and composer; it needs a keyboard and at
 least 320 by 360 pixels, so a phone with a keyboard shows it. **Compact chat**
@@ -55,21 +61,29 @@ and a session that was deleted are each said in the panel.
 The **Chats + Conversation** deck preset places Chats beside a multi target
 named Chat, which starts empty.
 
-- **Starting a chat** takes one prompt. Chat picks a runtime that is ready on a
-  connected worker, remembering the last choice on each surface. Options choose
-  the runtime and worker, the model and its settings (such as effort), an agent
-  definition, a title, and a project: none, the chat then working in a folder
+- **Starting a chat** takes one prompt. Under it, where the chat runs and
+  which agent show at once, in the order a person settles them: the worker,
+  which decides the rest; the project, none, the chat then working in a folder
   of its own, or one of the projects on that worker, added in the Projects
-  view. In a project the chat works in a new worktree, on a branch named from
-  the work name the form asks for, which Frontier makes fit for a branch and
-  names itself, such as `carve-lantern`, when it is left empty; or it shares a
-  workspace of the project already there, its own checkout or another
-  session's worktree, on that workspace's branch. A project or workspace that
-  cannot be worked in now is shown with why and cannot be chosen. Every
+  view; where in the project; then the runtime, the model and its settings
+  (such as effort). A worker that is offline is shown and cannot be chosen.
+  Each Surface starts a new chat as it last started one, the worker, runtime,
+  model, project and where in it, where they are still there, so most chats
+  need only the prompt; otherwise Chat picks a runtime that is ready on a
+  connected worker. An agent definition and a title are under More options. In
+  a project the chat works in a new worktree, on a branch from the project's
+  base named from the work name the form asks for, which Frontier makes fit for
+  a branch and names itself, such as `carve-lantern`, when it is left empty,
+  the form saying the project's setup runs there; or it shares a workspace of
+  the project already there, its own checkout or another session's worktree,
+  on that workspace's branch. A project or workspace that cannot be worked in
+  now is shown with why and cannot be chosen. Every
   session the chat starts afterwards works in the same place: one resuming
   its conversation where that conversation began, and otherwise in the
-  chat's workspace, never a new one. When the runtime is not ready on the
-  worker the form says why, in the runtime's words. A chat that cannot start
+  chat's workspace, never a new one. Before the prompt is sent the form says
+  whether the runtime is ready on the worker, and when it is not, why, in the
+  runtime's words, and on which connected workers it is ready, with a button
+  to move the chat to each. A chat that cannot start
   says why in Frontier's words, and names a session kept after its agent did
   not open and the worktree made for it could not be removed, for the person
   to release and delete.

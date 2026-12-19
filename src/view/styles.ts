@@ -19,10 +19,13 @@ body { overflow: hidden; background: var(--frontier-color-background); }
 .list-pane { background: var(--frontier-color-surface-sunken); border-radius: var(--frontier-radius-none); min-inline-size: 0; }
 .list-pane h1 { font-size: var(--frontier-font-size-heading-3); margin: 0; }
 .list-pane input[type="search"] { inline-size: 100%; box-sizing: border-box; }
+.list-order label { font-size: var(--frontier-font-size-small); color: var(--frontier-color-text-muted); white-space: nowrap; }
+.list-order select { flex: 1; min-inline-size: 0; }
 .main { min-inline-size: 0; min-block-size: 0; background: var(--frontier-color-background); border-radius: var(--frontier-radius-none); }
 
-/* The list of chats. */
-.chat-list, .chat-list ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--frontier-space-1); }
+/* The list of chats, in a group per project or by another of their properties, each group headed by its name. */
+.chat-list, .chat-list ul, .chat-group { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--frontier-space-1); }
+.chat-list > .chat-group:first-child > h2 { margin-block-start: var(--frontier-space-1); }
 .chat-list h2 { font-family: var(--frontier-font-text); font-size: var(--frontier-font-size-caption); text-transform: uppercase; letter-spacing: 0.06em; color: var(--frontier-color-text-muted); margin: var(--frontier-space-4) var(--frontier-space-2) var(--frontier-space-1); }
 .chat-list button.entry {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--frontier-space-2); align-items: center;
@@ -71,24 +74,28 @@ frontier-badge[data-state="running"]::before { animation: chat-pulse var(--chat-
 .below-composer p { margin: 0; font-size: var(--frontier-font-size-small); }
 .below-composer p:empty { display: none; }
 
-/* A new chat. */
-.new-chat form { inline-size: 100%; max-inline-size: 44rem; margin-inline: auto; box-sizing: border-box; padding: var(--frontier-space-8) var(--frontier-space-5); display: grid; gap: var(--frontier-space-4); }
+/* A new chat: the prompt, then where it runs and which agent, in a strip that wraps, then the rest behind a disclosure. */
+.new-chat form { inline-size: 100%; max-inline-size: 52rem; margin-inline: auto; box-sizing: border-box; padding: var(--frontier-space-8) var(--frontier-space-5); display: grid; gap: var(--frontier-space-4); }
 .new-chat form > :empty { display: none; }
 .new-chat h2 { margin: 0; }
 .new-chat .lead { margin: 0; color: var(--frontier-color-text-muted); }
 .new-chat textarea { inline-size: 100%; min-block-size: 7em; box-sizing: border-box; }
 .new-chat .field { display: grid; gap: var(--frontier-space-1); align-content: start; }
-.new-chat .field-label { display: flex; align-items: center; gap: var(--frontier-space-1); }
+/* Every label's row is as tall as the question mark one may hold, so the controls under a row of labels line up. */
+.new-chat .field-label { display: flex; align-items: center; gap: var(--frontier-space-1); min-block-size: var(--frontier-control-height-small); }
 .new-chat .field-label > label { font-weight: 600; font-size: var(--frontier-font-size-small); }
 .new-chat .about { position-area: block-end span-inline-end; margin: var(--frontier-space-1) 0; inset: auto; max-inline-size: 20rem; font-weight: 400; text-transform: none; letter-spacing: normal; font-size: var(--frontier-font-size-small); }
 .new-chat .field small { color: var(--frontier-color-text-muted); }
+/* A picker is never narrower than what its control shows, so a long choice wraps the strip rather than hide its chevron. */
+.new-chat .pickers { display: flex; flex-wrap: wrap; gap: var(--frontier-space-3); }
+.new-chat .pickers > .field { flex: 1 1 10.5rem; }
+.new-chat .pickers select { min-inline-size: max-content; }
+.new-chat .readiness { flex-wrap: wrap; align-items: center; }
+.new-chat .readiness p { margin: 0; flex: 1 1 14rem; }
+.new-chat .setup { margin: 0; color: var(--frontier-color-text-muted); font-size: var(--frontier-font-size-small); }
 .new-chat .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--frontier-space-3); }
 .new-chat details.options { background: var(--frontier-color-surface-sunken); border-radius: var(--frontier-radius-large); padding: var(--frontier-space-3) var(--frontier-space-4); }
 .new-chat details.options[open] > summary { margin-block-end: var(--frontier-space-3); }
-.new-chat .summary-text { color: var(--frontier-color-text-muted); font-size: var(--frontier-font-size-small); margin-inline-start: var(--frontier-space-2); }
-.new-chat fieldset { border: none; margin: var(--frontier-space-3) 0 0; padding: 0; display: grid; gap: var(--frontier-space-2); }
-.new-chat legend { font-weight: 600; font-size: var(--frontier-font-size-small); padding: 0; margin-block-end: var(--frontier-space-1); }
-.new-chat legend .field-label { display: inline-flex; }
 
 /* A file the agent named: its path, then the file, read-only, filling the rest. */
 .file-view { block-size: 100vh; display: flex; flex-direction: column; }

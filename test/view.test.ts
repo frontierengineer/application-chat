@@ -27,7 +27,7 @@ type Page = {
   close(): Promise<void>;
 };
 type Locator = {
-  click(): Promise<void>;
+  click(options?: { timeout?: number }): Promise<void>;
   fill(value: string): Promise<void>;
   press(key: string): Promise<void>;
   textContent(): Promise<string | null>;
@@ -130,6 +130,25 @@ async function startChat(page: Page, prompt: string): Promise<void> {
   await page.evaluate('window.finish()');
 }
 
+// Where a new chat runs and which agent, as its form shows them under the prompt: each picker's label and what it shows.
+const pickersOf = (page: Page) => page.locator('.new-chat .pickers > .field').evaluateAll((fields) => fields.map((field) => {
+  const label = field.querySelector('label')?.textContent ?? '';
+  const typed = field.querySelector('frontier-combobox input') as HTMLInputElement | null;
+  const select = field.querySelector('select');
+  const input = field.querySelector('input') as HTMLInputElement | null;
+  return `${label}: ${typed ? typed.value : select ? select.selectedOptions[0]?.textContent ?? '' : input?.value ?? ''}`;
+}));
+const optionsOf = (page: Page, name: string) => page.locator(`select[name="${name}"] option`).evaluateAll((list) => list.map((option) => `${option.textContent}${(option as HTMLOptionElement).disabled ? ' (disabled)' : ''}`));
+
+// Chooses a project in the new chat's form, or none, as a person types its name in the Project picker.
+async function chooseProject(page: Page, name: string): Promise<void> {
+  const picker = page.getByRole('combobox', { name: 'Project' });
+  await picker.click();
+  await page.keyboard.type(name);
+  await page.keyboard.press('Enter');
+  await eventually(async () => (await picker.inputValue()) === name, `the project ${name} to be chosen`);
+}
+
 // Every control the view shows says what it does in data-info, for the Surface's info bar.
 async function said(page: Page, state: string): Promise<void> {
   assert.deepEqual(await page.evaluate<string[]>(undescribed), [], `${state}: each control shown that says nothing in data-info`);
@@ -151,7 +170,9 @@ async function eventually(check: () => Promise<boolean>, what: string, attempts 
 test('a first chat starts from one prompt, streams its turn, queues, cancels, switches mode and model, attaches, releases and resumes', {}, async () => {
   const page = await open('deck');
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
-  assert.match((await page.locator('.summary-text').textContent()) ?? '', /^Claude Code on Laptop · Agent's default · No project$/);
+  await eventually(async () => (await pickersOf(page)).length === 4, 'the pickers');
+  assert.deepEqual(await pickersOf(page), ['Worker: Laptop', 'Project: No project', 'Runtime: Claude Code · ready', "Model: Agent's default"], 'where it runs and which agent show under the prompt, the worker first, with nothing to open');
+  assert.equal(await page.locator('.readiness').textContent(), 'ReadyClaude Code is ready on Laptop.', 'the runtime is known to be ready before the prompt is sent');
   await shot(page, 'deck-new-chat');
 
   await page.getByLabel('Prompt', { exact: true }).fill('Fix the flaky login test');
@@ -247,31 +268,42 @@ test('a first chat starts from one prompt, streams its turn, queues, cancels, sw
   await page.close();
 });
 
-test('the new chat form says why a runtime is not ready, and starts a chat in a new worktree of a project of the worker, its branch named from the work name', {}, async () => {
-  const page = await open('deck');
+test('the new chat form shows where it runs and which agent under the prompt, the worker first; an offline worker cannot be chosen; a runtime not ready says why and where it is ready, and moves there', {}, async () => {
+  const page = await open('deck', undefined, "window.installation.workers.push({ id: 'w3', title: 'Travel laptop', connected: false })");
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
-  await page.getByText('Options').click();
+  await eventually(async () => (await pickersOf(page)).length === 4, 'the pickers');
+  assert.deepEqual(await optionsOf(page, 'worker'), ['Laptop', 'Build server', 'Travel laptop (offline) (disabled)'], 'an offline worker is shown, and cannot be chosen');
+  const tops = await page.locator('.new-chat .pickers > .field').evaluateAll((fields) => fields.map((field) => Math.round(field.getBoundingClientRect().top)));
+  assert.equal(new Set(tops).size, 1, `the four pickers sit on one line: ${tops.join(', ')}`);
   await page.getByLabel('Worker', { exact: true }).selectOption('w2');
   await page.getByLabel('Runtime', { exact: true }).selectOption('github.com/frontierengineer/application-opencode');
-  await page.getByText('OpenCode is not ready on Build server: OpenCode is not installed on this worker yet.', { exact: false }).waitFor();
+  await page.getByText('OpenCode is not ready on Build server: OpenCode is not installed on this worker yet. It is installed automatically. OpenCode is ready on Laptop.').waitFor();
   assert.equal(await page.getByRole('button', { name: 'Start chat' }).isDisabled(), true);
-  await shot(page, 'deck-not-ready');
   assert.equal(await page.getByText('This worker has no project', { exact: false }).isVisible(), false, 'no line of its own says the worker has no project');
   assert.match((await page.getByRole('button', { name: 'About projects' }).getAttribute('title')) ?? '', /^This worker has no project, so the chat works in a folder of its own/, 'it is behind a question mark, shown on hover');
-  assert.equal(await page.getByLabel('A project', { exact: true }).isDisabled(), true, 'a worker with no project offers none');
-  const tops = await page.locator('[role="radiogroup"] label').evaluateAll((labels) => labels.map((label) => Math.round(label.getBoundingClientRect().top)));
-  assert.equal(tops.length, 2);
-  assert.equal(new Set(tops).size, 1, `the two choices sit on one line: ${tops.join(', ')}`);
-  await page.getByLabel('Worker', { exact: true }).selectOption('w1');
-  await page.getByLabel('A project', { exact: true }).check();
-  const optionsOf = (name: string) => page.locator(`select[name="${name}"] option`).evaluateAll((list) => list.map((option) => `${option.textContent}${(option as HTMLOptionElement).disabled ? ' (disabled)' : ''}`));
-  assert.deepEqual(await optionsOf('project'), ['frontier', 'gone · Its directory is gone from Laptop. (disabled)'], 'each project of the worker, one that cannot be worked in shown with why and not chosen');
-  assert.equal(await page.locator('select[name="project"]').inputValue(), 'frontier');
-  assert.deepEqual(await optionsOf('workspace'), ['A new worktree', 'Its own checkout', 'fix-login', 'old-branch · Its directory is gone from Laptop. (disabled)'], 'a new worktree, or a workspace of the project to share');
+  assert.deepEqual(await optionsOf(page, 'project'), ['No project'], 'a worker with no project offers none');
+  await said(page, 'a runtime not ready');
+  await shot(page, 'deck-not-ready');
+  await page.getByRole('button', { name: 'Use Laptop' }).click();
+  await eventually(async () => (await page.getByLabel('Worker', { exact: true }).inputValue()) === 'w1', 'the chat to move to the worker where the runtime is ready');
+  assert.equal(await page.getByLabel('Runtime', { exact: true }).inputValue(), 'github.com/frontierengineer/application-opencode', 'the runtime stays');
+  assert.equal(await page.locator('.readiness').textContent(), 'ReadyOpenCode is ready on Laptop.');
+  assert.equal(await page.getByRole('button', { name: 'Start chat' }).isDisabled(), false);
+  await page.close();
+});
+
+test('the new chat form starts a chat in a new worktree of a project of the worker, on a branch from its base named from the work name, its setup said', {}, async () => {
+  const page = await open('deck');
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  await page.getByLabel('Runtime', { exact: true }).selectOption('github.com/frontierengineer/application-opencode');
+  assert.deepEqual(await optionsOf(page, 'project'), ['No project', 'frontier', 'gone · Its directory is gone from Laptop. (disabled)'], 'each project of the worker, one that cannot be worked in shown with why and not chosen');
+  await chooseProject(page, 'frontier');
+  assert.deepEqual(await optionsOf(page, 'workspace'), ['A new branch from main', 'Its own checkout', 'fix-login', 'old-branch · Its directory is gone from Laptop. (disabled)'], 'a new worktree from the base, or a workspace of the project to share');
   assert.equal(await page.getByLabel('Work in', { exact: true }).inputValue(), '');
   assert.equal(await page.getByText("Names the new worktree's branch, as fix-login.").isVisible(), true, 'the work name says it names the branch');
+  assert.equal(await page.locator('.setup').textContent(), "The project's setup runs as the new worktree is made: npm ci");
   await page.getByLabel('Work name', { exact: true }).fill('Fix login');
-  assert.match((await page.locator('.summary-text').textContent()) ?? '', /^OpenCode on Laptop · Agent's default · frontier · a new worktree$/);
+  assert.deepEqual(await pickersOf(page), ['Worker: Laptop', 'Project: frontier', 'Work in: A new branch from main', 'Work name: Fix login', 'Runtime: OpenCode · ready', "Model: Agent's default"]);
   await said(page, 'a project to work in');
   await shot(page, 'deck-new-chat-project');
   await page.getByLabel('Prompt', { exact: true }).fill('Start on the login fix');
@@ -284,25 +316,49 @@ test('the new chat form says why a runtime is not ready, and starts a chat in a 
   await page.close();
 });
 
-test('the new chat form shares a workspace of a project already there, which takes no work name', {}, async () => {
+test('the new chat form shares a workspace of a project already there, which takes no work name and runs no setup', {}, async () => {
   const page = await open('deck');
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
-  await page.getByText('Options').click();
-  await page.getByLabel('A project', { exact: true }).check();
+  await chooseProject(page, 'frontier');
   await page.getByLabel('Work in', { exact: true }).selectOption({ label: 'fix-login' });
   assert.equal(await page.getByLabel('Work name', { exact: true }).count(), 0, 'a workspace already there has its branch');
-  assert.match((await page.locator('.summary-text').textContent()) ?? '', /^Claude Code on Laptop · Agent's default · frontier · fix-login$/);
+  assert.equal(await page.locator('.setup').isVisible(), false, 'no worktree is made, so no setup runs');
   await said(page, 'a workspace to share');
-  await page.getByLabel('No project', { exact: true }).check();
+  await chooseProject(page, 'No project');
   assert.equal(await page.locator('select[name="workspace"]').count(), 0, 'with no project there is nothing to choose in one');
-  await page.getByLabel('A project', { exact: true }).check();
-  assert.equal(await page.getByLabel('Work in', { exact: true }).inputValue(), 'frontier:fix-login', 'the choice is kept while the form is open');
+  await chooseProject(page, 'frontier');
+  assert.equal(await page.getByLabel('Work in', { exact: true }).inputValue(), '', 'a project chosen again starts on a new branch');
+  await page.getByLabel('Work in', { exact: true }).selectOption({ label: 'fix-login' });
   await page.getByLabel('Prompt', { exact: true }).fill('Review the login fix');
   await page.getByRole('button', { name: 'Start chat' }).click();
   await page.locator('[data-part="user"]').first().waitFor();
   const calls = await page.evaluate<{ input: Record<string, unknown> }[]>('window.installation.calls');
   assert.deepEqual([calls[0]?.input.workspaceId, calls[0]?.input.projectId, calls[0]?.input.workName], ['frontier:fix-login', undefined, undefined]);
   await eventually(async () => /Claude Code on Laptop · frontier · fix-login$/.test((await page.locator('.conversation-header .meta').textContent()) ?? ''), 'the chat to name the workspace it shares');
+  await page.close();
+});
+
+test('a new chat starts as the Surface last started one: its worker, runtime, model and settings, project and where in it, so most need only a prompt', {}, async () => {
+  const page = await open('deck');
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  await chooseProject(page, 'frontier');
+  await page.getByLabel('Work in', { exact: true }).selectOption({ label: 'Its own checkout' });
+  await page.getByRole('combobox', { name: 'Model' }).click();
+  await page.keyboard.type('opus');
+  await page.keyboard.press('Enter');
+  await page.getByLabel('Effort', { exact: true }).selectOption('high');
+  await page.getByLabel('Prompt', { exact: true }).fill('Look at the login page');
+  await page.getByLabel('Prompt', { exact: true }).press('Enter');
+  await page.locator('[data-part="user"]').first().waitFor();
+  const calls = await page.evaluate<{ input: Record<string, unknown> }[]>('window.installation.calls');
+  assert.deepEqual([calls[0]?.input.workspaceId, calls[0]?.input.model], ['frontier:checkout', { modelId: 'opus', settings: { effort: 'high' } }]);
+  assert.deepEqual(await page.evaluate("window.surfacePreferences.get('defaults')"), { runtimeId: 'github.com/frontierengineer/application-claude-code', workerId: 'w1', model: { modelId: 'opus', settings: { effort: 'high' } }, projectId: 'frontier', workIn: 'checkout' });
+  await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).click();
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  await eventually(async () => (await pickersOf(page)).length === 6, 'the pickers of the chat started last');
+  assert.deepEqual(await pickersOf(page), ['Worker: Laptop', 'Project: frontier', 'Work in: Its own checkout', 'Runtime: Claude Code · ready', 'Model: Opus 5.5', 'Effort: High'], 'the next new chat starts where the last one did');
+  await said(page, 'a new chat as the last started');
+  await shot(page, 'deck-new-chat-remembered');
   await page.close();
 });
 
@@ -388,6 +444,75 @@ test('the compact panel shows the list or one chat at a time, with a way back', 
   await page.close();
 });
 
+// Five chats Chat already has, released: two in the project frontier, which Frontier now names Frontier app, one in a
+// project Frontier no longer knows, named as it was, one in no project and one kept before Frontier had projects.
+const fiveChats = `(async () => {
+  const hour = 3600 * 1000;
+  const now = Date.now();
+  const claude = 'github.com/frontierengineer/application-claude-code';
+  const opencode = 'github.com/frontierengineer/application-opencode';
+  window.installation.projects[0].name = 'Frontier app';
+  const project = (projectId, branch) => ({ projectId, title: projectId, workspaceId: projectId + ':' + branch, branch, workName: null });
+  const chat = (id, title, runtimeId, workerId, place, created, prompted) => {
+    const value = { id, title, runtimeId, workerId, model: null, agentDefinitionId: null, sessionId: null, agentSessionId: null, createdAt: now - created * hour, lastPromptAt: prompted === null ? null : now - prompted * hour, releasedAt: now };
+    if (place !== undefined) value.project = place;
+    return window.installation.store.putJson({ key: 'chats/' + id, value });
+  };
+  await Promise.all([
+    chat('a', 'Fix the login race', claude, 'w1', project('frontier', 'fix-login'), 5, 1),
+    chat('b', 'Tidy the docs', opencode, 'w1', null, 4, 3),
+    chat('c', 'Speed up the build', claude, 'w2', project('tools', 'faster-build'), 3, 2),
+    chat('d', 'An old question', claude, 'w1', undefined, 6, null),
+    chat('e', 'Review the release', opencode, 'w1', project('frontier', 'release'), 1, 4),
+  ]);
+})()`;
+
+// The list as it is drawn: each group's heading, or '' for a list in no group, and the chats' names in it.
+const listed = (page: Page) => page.locator('.chat-list').evaluate((list) => {
+  const groups = [...list.querySelectorAll(':scope > .chat-group')];
+  const names = (root: Element) => [...root.querySelectorAll('.entry-title')].map((title) => title.textContent ?? '');
+  return groups.length > 0 ? groups.map((group) => [group.querySelector('h2')?.textContent ?? '', ...names(group)]) : [['', ...names(list)]];
+});
+
+test('Chats lists its chats in a group per project by default, the chats in no project last, or by when last active or created, or per runtime or worker, as the Surface last chose', {}, async () => {
+  const page = await open('deck', undefined, fiveChats);
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  await page.locator('.chat-list .entry-title').first().waitFor();
+  assert.equal(await page.getByLabel('List by', { exact: true }).inputValue(), 'project');
+  assert.deepEqual(await listed(page), [
+    ['Frontier app', 'Fix the login race', 'Review the release'],
+    ['tools', 'Speed up the build'],
+    ['No project', 'Tidy the docs', 'An old question'],
+  ], 'a group per project headed by its name as it is now, or as it was where Frontier no longer knows it, each most recently active first');
+  assert.match((await page.locator('.chat-group').first().locator('.entry-meta').first().textContent()) ?? '', /^Claude Code · fix-login · 1 hr\. ago$/, 'a chat says its branch, not the project its group names');
+  await said(page, 'the list by project');
+  await shot(page, 'deck-list-by-project');
+
+  const order = page.getByLabel('List by', { exact: true });
+  await order.selectOption('active');
+  assert.deepEqual(await listed(page), [['', 'Fix the login race', 'Speed up the build', 'Tidy the docs', 'Review the release', 'An old question']], 'most recently active first, in no group');
+  assert.match((await page.locator('.entry-meta').first().textContent()) ?? '', /^Claude Code · Frontier app · fix-login · /, 'in no group a chat names its project');
+  await order.selectOption('created');
+  assert.deepEqual(await listed(page), [['', 'Review the release', 'Speed up the build', 'Tidy the docs', 'Fix the login race', 'An old question']], 'most recently created first');
+  assert.match((await page.locator('.entry-meta').first().textContent()) ?? '', /· 1 hr\. ago$/, 'listed by when created, a chat says when it was created');
+  await order.selectOption('runtime');
+  assert.deepEqual(await listed(page), [['Claude Code', 'Fix the login race', 'Speed up the build', 'An old question'], ['OpenCode', 'Tidy the docs', 'Review the release']]);
+  assert.match((await page.locator('.entry-meta').first().textContent()) ?? '', /^Laptop · Frontier app · fix-login · /, 'in a runtime\'s group a chat names its worker instead');
+  await order.selectOption('worker');
+  assert.deepEqual(await listed(page), [['Build server', 'Speed up the build'], ['Laptop', 'Fix the login race', 'Tidy the docs', 'Review the release', 'An old question']]);
+  await said(page, 'the list by worker');
+  assert.equal(await page.evaluate("window.surfacePreferences.get('listOrder')"), 'worker', 'the Surface keeps the choice');
+  await page.getByLabel('Find a chat', { exact: true }).fill('build server');
+  assert.deepEqual(await listed(page), [['Build server', 'Speed up the build']], 'a chat is found by its worker too');
+  await page.close();
+
+  const again = await open('deck', undefined, `${fiveChats}.then(() => window.surfacePreferences.set('listOrder', 'created'))`, false);
+  await again.locator('.chat-list .entry-title').first().waitFor();
+  assert.equal(await again.getByLabel('List by', { exact: true }).inputValue(), 'created', 'a view opened on the Surface lists as it last chose');
+  assert.deepEqual(await listed(again), [['', 'Review the release', 'Speed up the build', 'Tidy the docs', 'Fix the login race', 'An old question']]);
+  await again.close();
+});
+
 test('with no runtime installed, the new chat form says so and points to installing one', {}, async () => {
   const page = await open('deck', undefined, 'window.installation.runtimes.length = 0');
   await page.getByRole('heading', { name: 'No runtime yet' }).waitFor();
@@ -399,7 +524,6 @@ test('with no runtime installed, the new chat form says so and points to install
 test('a model setting\'s description is behind a question mark beside its label, not a caption under it', {}, async () => {
   const page = await open('deck');
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
-  await page.getByText('Options').click();
   await page.getByRole('combobox', { name: 'Model' }).click();
   await page.getByRole('option', { name: 'Opus 5.5' }).click();
   await page.getByLabel('Effort', { exact: true }).waitFor();
@@ -657,8 +781,7 @@ test('in the compact panel every button of the composer is a finger\'s size both
 // A chat started in the frontier project's own checkout on the Laptop, whose agent read and edited the login test.
 async function chatInCheckout(page: Page): Promise<void> {
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
-  await page.getByText('Options').click();
-  await page.getByLabel('A project', { exact: true }).check();
+  await chooseProject(page, 'frontier');
   await page.getByLabel('Work in', { exact: true }).selectOption({ label: 'Its own checkout' });
   await page.getByLabel('Prompt', { exact: true }).fill('Fix the flaky login test');
   await page.getByRole('button', { name: 'Start chat' }).click();
@@ -674,13 +797,22 @@ const fileTab = (page: Page) => page.locator('.file-view');
 const editorOf = (page: Page) => page.locator('.file-view frontier-editor');
 // The agent reads a file, naming it with the line it read from, or none.
 const nameFile = (page: Page, path: string, line: number | null = null) => page.evaluate(`(() => { const session = [...window.installation.sessionMap.values()].at(-1); session.emit({ type: 'tool_call', callId: 'named-' + ${JSON.stringify(`${path}:${line}`)}, name: 'Read', input: {}, partial: false, toolKind: 'read', status: 'completed', locations: [{ path: ${JSON.stringify(path)}, line: ${JSON.stringify(line)} }], content: [], timestamp: Date.now() }); })()`);
-// A person opens the last card that names the file at that line, if it is closed, and presses the file.
+// A person opens the last card that names the file at that line, if it is closed, and presses the file. The
+// transcript draws its cards again, closed, when the conversation loads again from the agent as a turn ends, which can
+// come between opening the card and pressing; the person then opens it again and presses.
 const pressNamed = async (page: Page, path: string, line: number | null = null): Promise<void> => {
   const named = `[data-part="location"][title="${line === null ? path : `${path}:${line}`}"]`;
   await page.locator(named).first().waitFor({ state: 'attached' });
-  const card = page.locator('[data-part="tool"]').filter({ has: page.locator(named) }).last();
-  if ((await card.locator('details').first().getAttribute('open')) === null) await card.locator('summary').first().click();
-  await card.locator(named).click();
+  for (let attempt = 1; ; attempt += 1) {
+    const card = page.locator('[data-part="tool"]').filter({ has: page.locator(named) }).last();
+    if ((await card.locator('details').first().getAttribute('open')) === null) await card.locator('summary').first().click();
+    try {
+      await card.locator(named).click({ timeout: 3000 });
+      return;
+    } catch (error) {
+      if (attempt === 5) throw error;
+    }
+  }
 };
 
 test('a file the agent named opens, when pressed, read-only in a File tab beside the chat, at its line, named by its path in the directory the chat works in', {}, async () => {

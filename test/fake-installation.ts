@@ -322,7 +322,7 @@ export class FakeSession {
 export interface FakePlace { projectId: string | null; workspaceId: string | null; directory: string; branch: string | null }
 
 export interface FakeWorkspace { id: string; kind: 'worktree' | 'checkout'; directory: string; branch: string | null; sessionIds: string[]; state: 'making' | 'ready' | 'removing'; problem: string | null }
-export interface FakeProject { id: string; name: string; workerId: string; directory: string; problem?: string | null; workspaces: FakeWorkspace[] }
+export interface FakeProject { id: string; name: string; workerId: string; directory: string; problem?: string | null; setupCommands?: string[]; workspaces: FakeWorkspace[] }
 
 // A project whose own checkout is its directory, with the worktrees given, each named by its branch.
 export function fakeProject(id: string, workerId: string, directory: string, branches: string[] = []): FakeProject {
@@ -420,7 +420,7 @@ export class FakeInstallation {
   private projectObject(project: FakeProject) {
     return {
       id: project.id, name: project.name, workerId: project.workerId, directory: project.directory, base: 'main',
-      setupCommands: [], teardownCommands: [], runCommands: [], sparsePaths: [],
+      setupCommands: [...(project.setupCommands ?? [])], teardownCommands: [], runCommands: [], sparsePaths: [],
       workspaces: structuredClone(project.workspaces), problem: project.problem ?? null,
     };
   }

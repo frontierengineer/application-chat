@@ -25,6 +25,12 @@ type Selection = { kind: 'chat'; id: string } | { kind: 'session'; id: string } 
 // How long after the Deck could not keep a tab's name it is given again.
 const TITLE_AGAIN_MILLISECONDS = 1000;
 
+// How the list shows the chats: in a group per project, the default, each most recently active first; all of them by
+// when each was last active or created; or in a group per runtime or per worker. The Surface keeps the choice.
+export type ListOrder = 'project' | 'active' | 'created' | 'runtime' | 'worker';
+const LIST_ORDERS: readonly ListOrder[] = ['project', 'active', 'created', 'runtime', 'worker'];
+const GROUPED: ReadonlySet<ListOrder> = new Set(['project', 'runtime', 'worker']);
+
 export class ChatApp {
   private readonly context: PanelContext;
   private readonly layout: Layout;
@@ -32,6 +38,9 @@ export class ChatApp {
   private readonly sessions = new Map<string, Session>();
   private runtimes: Runtime[] = [];
   private workers: Worker[] = [];
+  // Each project's name as it is now, which heads its group, by id.
+  private projectNames = new Map<string, string>();
+  private listOrder: ListOrder;
   private selection: Selection = null;
   private filter = '';
   private conversation: Conversation | null = null;
@@ -55,10 +64,19 @@ export class ChatApp {
     this.context = context;
     this.layout = layout;
     this.drafts = context.surfacePreferences.get<Record<string, string>>('drafts', {});
+    const kept = context.surfacePreferences.get<string>('listOrder', 'project');
+    this.listOrder = LIST_ORDERS.find((order) => order === kept) ?? 'project';
     const t = this.t;
     const search = h('input', { type: 'search', placeholder: t('list.search'), 'aria-label': t('list.search'), ...info(t('list.search'), t('info.search')) });
     search.addEventListener('input', () => {
       this.filter = search.value.trim().toLowerCase();
+      this.drawList();
+    });
+    const order = h('select', { name: 'listOrder', id: 'list-order', ...info(t('list.order'), t('info.list_order')) },
+      ...LIST_ORDERS.map((value) => h('option', { value, selected: value === this.listOrder }, t(`list.order_${value}`))));
+    order.addEventListener('change', () => {
+      this.listOrder = LIST_ORDERS.find((value) => value === order.value) ?? 'project';
+      this.context.surfacePreferences.set('listOrder', this.listOrder);
       this.drawList();
     });
     this.list.setAttribute('aria-label', t('list.label'));
@@ -70,6 +88,7 @@ export class ChatApp {
           h('button', { type: 'button', 'data-variant': 'primary', 'data-size': 'small', title: t('list.new_help'), ...info(t('list.new'), t('info.new')), onclick: () => this.selectNew() }, icon('plus'), t('list.new')),
         ),
         ds('frontier-row', { padding: '3', style: 'padding-block-start: 0' }, search),
+        ds('frontier-row', { padding: '3', gap: '2', class: 'list-order', style: 'padding-block-start: 0' }, h('label', { for: 'list-order' }, t('list.order')), order),
         ds('frontier-scroll', {}, ds('frontier-stack', { padding: '2', gap: '1' }, this.list)),
       ),
     );
@@ -103,12 +122,13 @@ export class ChatApp {
     this.context.sessions.onChanged((change) => void this.reloadSession(change.id, change.kind));
     this.context.runtimes.onChanged(() => void this.reloadRuntimes().then(() => this.form?.load()));
     this.context.workers.onChanged(() => void this.reloadWorkers().then(() => this.form?.load()));
+    this.context.projects.onChanged(() => void this.reloadProjects());
     this.context.lifecycle.onFocus(() => this.conversation?.focus());
     this.context.lifecycle.onUnmount(() => {
       this.conversation?.dispose();
       this.flushDrafts();
     });
-    await Promise.all([this.loadChats(), this.loadSessions(), this.reloadRuntimes(), this.reloadWorkers()]);
+    await Promise.all([this.loadChats(), this.loadSessions(), this.reloadRuntimes(), this.reloadWorkers(), this.reloadProjects()]);
     this.loaded = true;
     if (this.layout === 'list') {
       this.drawAll();
@@ -196,6 +216,12 @@ export class ChatApp {
   private async reloadWorkers(): Promise<void> {
     const workers = await this.context.workers.list();
     if (workers.ok) this.workers = workers.value;
+    this.queueRedraw();
+  }
+
+  private async reloadProjects(): Promise<void> {
+    const projects = await this.context.projects.list();
+    if (projects.ok) this.projectNames = new Map(projects.value.map((project) => [project.id, project.name]));
     this.queueRedraw();
   }
 
@@ -347,13 +373,43 @@ export class ChatApp {
     return stateOf(session, chat, this.t);
   }
 
+  // A chat's project by its name as it is now, the name it had when the chat started where Frontier no longer knows
+  // it; null for a chat in no project.
+  private projectName(chat: ChatRecord): string | null {
+    if (!chat.project) return null;
+    return this.projectNames.get(chat.project.projectId) ?? chat.project.title;
+  }
+
+  private projectLabelOf(chat: ChatRecord): string | null {
+    const name = this.projectName(chat);
+    if (name === null) return null;
+    return chat.project?.branch ? `${name} · ${chat.project.branch}` : name;
+  }
+
+  // The group a chat is listed in, by key and heading: its project, with the chats in none in a group of their own,
+  // its runtime, or its worker.
+  private groupOf(chat: ChatRecord): { key: string; title: string } {
+    if (this.listOrder === 'runtime') return { key: chat.runtimeId, title: this.runtimeTitle(chat.runtimeId) };
+    if (this.listOrder === 'worker') return { key: chat.workerId, title: this.workerTitle(chat.workerId) };
+    const name = this.projectName(chat);
+    return name === null ? { key: '', title: this.t('list.no_project') } : { key: chat.project?.projectId ?? '', title: name };
+  }
+
   private drawList(): void {
     const t = this.t;
     const now = Date.now();
+    const order = this.listOrder;
     const matches = (value: string) => this.filter === '' || value.toLowerCase().includes(this.filter);
-    const chats = this.sortedChats().filter((chat) => matches(`${chat.title} ${this.runtimeTitle(chat.runtimeId)} ${projectLabel(chat.project) ?? ''}`));
+    // When a chat was created, listing by that, and otherwise when it was last active.
+    const when = (chat: ChatRecord) => (order === 'created' ? chat.createdAt : chat.lastPromptAt ?? chat.createdAt);
+    const chats = [...this.chats.values()]
+      .filter((chat) => matches(`${chat.title} ${this.runtimeTitle(chat.runtimeId)} ${this.workerTitle(chat.workerId)} ${this.projectLabelOf(chat) ?? ''}`))
+      .sort((a, b) => when(b) - when(a));
     const chatSessions = new Set([...this.chats.values()].map((chat) => chat.sessionId).filter(Boolean));
-    const others = [...this.sessions.values()].filter((session) => !chatSessions.has(session.id) && session.visibility === 'public' && matches(this.runtimeTitle(session.runtimeId)));
+    const sessionWhen = (session: Session) => (order === 'created' ? session.createdAt : session.lastPromptAt() ?? session.createdAt);
+    const others = [...this.sessions.values()]
+      .filter((session) => !chatSessions.has(session.id) && session.visibility === 'public' && matches(`${this.runtimeTitle(session.runtimeId)} ${this.workerTitle(session.workerId)}`))
+      .sort((a, b) => sessionWhen(b) - sessionWhen(a));
     const entry = (selection: Selection, title: string, meta: string, state: State) => {
       const current = JSON.stringify(selection) === JSON.stringify(this.selection);
       return h('li', {}, h('button', { type: 'button', class: 'entry', 'aria-current': current ? 'true' : undefined, ...info(title, t(selection?.kind === 'chat' ? 'info.open_chat' : 'info.open_session')), onclick: () => this.select(selection) },
@@ -362,22 +418,44 @@ export class ChatApp {
         h('span', { class: 'entry-meta' }, meta),
       ));
     };
+    // What a chat's line says under its name, leaving out what its group already says.
+    const chatEntry = (chat: ChatRecord) => {
+      const session = chat.sessionId ? this.sessions.get(chat.sessionId) ?? null : null;
+      const meta = [
+        order === 'runtime' ? this.workerTitle(chat.workerId) : this.runtimeTitle(chat.runtimeId),
+        order === 'project' ? chat.project?.branch ?? null : this.projectLabelOf(chat),
+        ago(when(chat), now, this.language),
+      ].filter(Boolean).join(' · ');
+      return entry({ kind: 'chat', id: chat.id }, chat.title, meta, this.stateOf(session, chat));
+    };
     const children: HTMLElement[] = [];
     if (chats.length === 0 && others.length === 0) {
       children.push(h('p', { class: 'list-empty' }, this.filter === '' ? t('list.empty') : t('list.no_match')));
     }
-    if (chats.length > 0) {
-      children.push(h('ul', { role: 'list' }, ...chats.map((chat) => {
-        const session = chat.sessionId ? this.sessions.get(chat.sessionId) ?? null : null;
-        const meta = [this.runtimeTitle(chat.runtimeId), projectLabel(chat.project), ago(chat.lastPromptAt ?? chat.createdAt, now, this.language)].filter(Boolean).join(' · ');
-        return entry({ kind: 'chat', id: chat.id }, chat.title, meta, this.stateOf(session, chat));
-      })));
+    if (chats.length > 0 && GROUPED.has(order)) {
+      const groups = new Map<string, { title: string; chats: ChatRecord[] }>();
+      for (const chat of chats) {
+        const { key, title } = this.groupOf(chat);
+        const group = groups.get(key) ?? { title, chats: [] };
+        group.chats.push(chat);
+        groups.set(key, group);
+      }
+      // Groups by their heading, the chats in no project after every project.
+      const sorted = [...groups.entries()].sort(([oneKey, one], [otherKey, other]) => Number(oneKey === '') - Number(otherKey === '') || one.title.localeCompare(other.title, this.language));
+      sorted.forEach(([, group], index) => {
+        const id = `chat-group-${index}`;
+        children.push(h('section', { class: 'chat-group', 'aria-labelledby': id },
+          h('h2', { id }, group.title),
+          h('ul', { role: 'list' }, ...group.chats.map(chatEntry))));
+      });
+    } else if (chats.length > 0) {
+      children.push(h('ul', { role: 'list' }, ...chats.map(chatEntry)));
     }
     if (others.length > 0) {
       children.push(h('h2', {}, t('list.other_sessions')));
       children.push(h('ul', { role: 'list' }, ...others.map((session) =>
         entry({ kind: 'session', id: session.id }, t('list.session_title', { runtime: this.runtimeTitle(session.runtimeId) }),
-          [this.workerTitle(session.workerId), ago(session.createdAt, now, this.language)].join(' · '), this.stateOf(session, null)))));
+          [this.workerTitle(session.workerId), ago(sessionWhen(session), now, this.language)].join(' · '), this.stateOf(session, null)))));
     }
     this.list.replaceChildren(...children);
   }
