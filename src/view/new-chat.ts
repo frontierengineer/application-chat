@@ -468,7 +468,7 @@ export class NewChatForm {
     );
     this.workspace.value = this.workspaceId;
     fields.push(field(t('new.project_workspace'), this.workspace, t('info.project_workspace')));
-    if (this.workspaceId === '') fields.push(field(t('new.work_name'), this.workName, t('info.work_name'), t('new.work_name_help')));
+    if (this.workspaceId === '') fields.push(field(t('new.work_name'), this.workName, t('info.work_name')));
     return fields;
   }
 

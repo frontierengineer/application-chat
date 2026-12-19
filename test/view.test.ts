@@ -311,7 +311,7 @@ test('the new chat form starts a chat in a new worktree of a project of the work
   await chooseProject(page, 'frontier');
   assert.deepEqual(await optionsOf(page, 'workspace'), ['A new branch from main', 'Its own checkout', 'fix-login', 'old-branch · Its directory is gone from Laptop. (disabled)'], 'a new worktree from the base, or a workspace of the project to share');
   assert.equal(await page.getByLabel('Work in', { exact: true }).inputValue(), '');
-  assert.equal(await page.getByText("Names the new worktree's branch, as fix-login.").isVisible(), true, 'the work name says it names the branch');
+  assert.equal(await page.getByLabel('Work name', { exact: true }).getAttribute('data-info'), "Names the new worktree's branch, such as fix-login, which Frontier names when it is left empty.", 'the work name says in its info that it names the branch');
   assert.equal(await page.locator('.setup').textContent(), "The project's setup runs as the new worktree is made: npm ci");
   await page.getByLabel('Work name', { exact: true }).fill('Fix login');
   assert.deepEqual(await pickersOf(page), ['Worker: Laptop', 'Project: frontier', 'Work in: A new branch from main', 'Work name: Fix login', 'Runtime: OpenCode · ready', "Model: Agent's default", 'Permissions: Allow everything']);
