@@ -124,7 +124,7 @@ export class ChatApp {
     this.context.sessions.onChanged((change) => void this.reloadSession(change.id, change.kind));
     this.context.runtimes.onChanged(() => void this.reloadRuntimes().then(() => this.form?.load()));
     this.context.workers.onChanged(() => void this.reloadWorkers().then(() => this.form?.load()));
-    this.context.projects.onChanged(() => void this.reloadProjects());
+    this.context.projects.onChanged(() => void this.reloadProjects().then(() => this.form?.load()));
     this.context.lifecycle.onFocus(() => this.conversation?.focus());
     this.context.lifecycle.onUnmount(() => {
       this.conversation?.dispose();

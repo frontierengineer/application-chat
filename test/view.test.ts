@@ -293,6 +293,16 @@ test('the new chat form shows where it runs and which agent under the prompt, th
   await page.close();
 });
 
+test('a project added while the new chat form is open is offered at once', {}, async () => {
+  const page = await open('deck');
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  await eventually(async () => (await optionsOf(page, 'project')).length > 1, 'the projects');
+  assert.equal((await optionsOf(page, 'project')).includes('agent-proof'), false);
+  await page.evaluate("window.installation.addProject('agent-proof', 'w1', '/scratch/agent-proof')");
+  await eventually(async () => (await optionsOf(page, 'project')).includes('agent-proof'), 'the project added in Projects to be offered');
+  await page.close();
+});
+
 test('the new chat form starts a chat in a new worktree of a project of the worker, on a branch from its base named from the work name, its setup said', {}, async () => {
   const page = await open('deck');
   await page.getByRole('heading', { name: 'New chat' }).waitFor();

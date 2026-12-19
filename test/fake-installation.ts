@@ -468,6 +468,7 @@ export class FakeInstallation {
   readonly sessionChanges = listeners<{ id: string; kind: 'added' | 'changed' | 'removed' }>();
   readonly runtimeChanges = listeners<{ id: string; kind: 'added' | 'changed' | 'removed' }>();
   readonly workerChanges = listeners<{ id: string; kind: 'added' | 'changed' | 'removed' }>();
+  readonly projectChanges = listeners<{ id: string; kind: 'added' | 'changed' | 'removed' }>();
   host: HostRegistration | null = null;
   // What the worker holds, by each file's absolute path, and each path a read asked for.
   files: Record<string, FakeFile> = {};
@@ -479,6 +480,12 @@ export class FakeInstallation {
   now(): number {
     this.clock += 1000;
     return this.clock;
+  }
+
+  // A project a person adds in Projects, told through projects.onChanged.
+  addProject(id: string, workerId: string, directory: string): void {
+    this.projects.push(fakeProject(id, workerId, directory));
+    queueMicrotask(() => this.projectChanges.emit({ id, kind: 'added' }));
   }
 
   changed(kind: 'session', id: string, change: 'added' | 'changed' | 'removed' = 'changed'): void {
@@ -618,7 +625,7 @@ export class FakeInstallation {
           const project = installation.projects.find((entry) => entry.id === id);
           return project ? ok(installation.projectObject(project)) : notFound(`There is no project ${id}.`);
         },
-        onChanged: () => ({ unsubscribe() {} }),
+        onChanged: (handler: Handler<{ id: string; kind: 'added' | 'changed' | 'removed' }>) => installation.projectChanges.add(handler),
       },
       agentDefinitions: { async list() { return ok([{ id: 'default', title: 'Default' }, { id: 'reviewer', title: 'Reviewer' }]); } },
       methods: {
