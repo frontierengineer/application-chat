@@ -19,7 +19,7 @@ import { type ChatPrompt, type ChatRecord, isPermissionMode, keptUsage, offeredM
 import { withoutSpoken } from '../spoken.ts';
 import { failedToast, failure } from '../text.ts';
 import { type Attachment, buildPrompt } from './attachments.ts';
-import { stateBadge, stateOf } from './app.ts';
+import { stateBadge, stateOf, type State } from './app.ts';
 import { ds, h, icon, info, say } from './dom.ts';
 import type { ViewEnvironment } from './environment.ts';
 import { bytes, clock } from './format.ts';
@@ -101,6 +101,8 @@ export interface ConversationHost extends ViewEnvironment {
   openFile(session: Session, path: string, line: number | null): Promise<Result<unknown>>;
   // The Surface's microphone and speaker, through the transcriber and synthesizer the person set as main.
   speech: { transcription: SpeechTranscription; synthesis: SpeechSynthesis };
+  // The requests the chat's agent holds changed, as this view hears them a few seconds before the Host's record counts them.
+  waitingChanged(): void;
 }
 
 export type Width = 'column' | 'fill';
@@ -125,6 +127,8 @@ export class Conversation {
   private queued: { turnId: string; text: string } | null = null;
   // The agent's requests that wait on the person, oldest first.
   private requests: PermissionRequest[] = [];
+  // Whether the session's requests were heard since the view began to follow it; until then the Host's record counts them.
+  private permissionsHeard = false;
   private attachments: Attachment[] = [];
   private ticker = 0;
   private reloadTimer = 0;
@@ -345,6 +349,7 @@ export class Conversation {
     this.lastFinished = null;
     this.queued = null;
     this.requests = [];
+    this.permissionsHeard = false;
     this.drawPermissions();
     if (!session) return;
     this.subscriptions.push(session.transcript.follow((event) => this.onEvent(event)));
@@ -357,6 +362,7 @@ export class Conversation {
   // allowed as the mode became Allow everything, cancelled with its turn, or gone with the agent.
   private onPermission(sessionId: string, event: PermissionEvent): void {
     if (sessionId !== this.boundSessionId) return;
+    this.permissionsHeard = true;
     if (event.type === 'permission.asked') {
       if (this.requests.some((request) => request.requestId === event.request.requestId)) return;
       this.requests = [...this.requests, event.request].sort((one, other) => one.askedAt - other.askedAt);
@@ -365,6 +371,17 @@ export class Conversation {
       this.requests = this.requests.filter((request) => request.requestId !== event.requestId);
     }
     this.drawPermissions();
+    this.drawHeader();
+    this.host.waitingChanged();
+  }
+
+  // How many requests the session's agent holds, as this view heard them; null for another session, or before any was heard.
+  waiting(sessionId: string): number | null {
+    return sessionId === this.boundSessionId && this.permissionsHeard ? this.requests.length : null;
+  }
+
+  private state(session: Session | null): State {
+    return stateOf(session, this.handle.record, this.host.t, session ? this.waiting(session.id) : null);
   }
 
   // The requests drawn in the transcript, each set afresh so the Design System takes its buttons up again, and real time
@@ -528,7 +545,7 @@ export class Conversation {
     this.titleElement.textContent = this.handle.title();
     this.element.setAttribute('aria-label', this.handle.title());
     this.metaElement.textContent = this.handle.meta();
-    this.badges.replaceChildren(stateBadge(stateOf(session, this.handle.record, t)), this.metaElement);
+    this.badges.replaceChildren(stateBadge(this.state(session)), this.metaElement);
     const width = this.host.width() === 'fill' ? 'width-column' : 'width-fill';
     const values = [this.handle.rename ? 'rename' : '', session ? 'release' : this.handle.resume ? 'resume' : '', width, this.handle.remove ? 'remove' : ''].filter(Boolean);
     // The menu is drawn again only when its items change, so a redraw never closes it under the person's pointer.
@@ -697,7 +714,7 @@ export class Conversation {
   private drawComposer(): void {
     const t = this.host.t;
     const session = this.handle.session();
-    this.badges.replaceChildren(stateBadge(stateOf(session, this.handle.record, t)), this.metaElement);
+    this.badges.replaceChildren(stateBadge(this.state(session)), this.metaElement);
     const turn = session?.currentTurn() ?? null;
     const inactive = session !== null && !session.isActive();
     const starting = Boolean(this.handle.record?.starting);

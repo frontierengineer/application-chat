@@ -312,6 +312,7 @@ export class ChatApp {
   // The approvals badge, which a person may pin to the workstation's badge dock: how many of Chat's chats have an agent
   // waiting for their approval, in warning tone, and nothing at none. Pressed, it opens the one that waited longest.
   private drawBadge(): void {
+    // From the Host's record alone, which every view of Chat on the Surface reads alike, so none undoes what another set.
     const waiting = [...this.chats.values()].filter((chat) => (chat.sessionId ? this.sessions.get(chat.sessionId)?.pendingPermissions() ?? 0 : 0) > 0).length;
     const text = waiting > 0 ? String(waiting) : '';
     if (text === this.approvalsShown) return;
@@ -393,8 +394,9 @@ export class ChatApp {
   }
 
   private stateOf(session: Session | null, chat: ChatRecord | null): State {
-    return stateOf(session, chat, this.t);
+    return stateOf(session, chat, this.t, session ? this.conversation?.waiting(session.id) ?? null : null);
   }
+
 
   // A chat's project by its name as it is now, the name it had when the chat started where Frontier no longer knows
   // it; null for a chat in no project.
@@ -515,6 +517,7 @@ export class ChatApp {
       // An older Frontier gives no toasts, and the act finishes there all the same.
       toast: (toast) => void this.context.toasts?.show(toast),
       openFile: (session, path, line) => openFile(this.context, session, path, line),
+      waitingChanged: () => this.queueRedraw(),
     };
   }
 
@@ -711,13 +714,14 @@ function targetOf(selection: Selection): Target | null {
 
 export type State = { state: 'approval' | 'running' | 'queued' | 'idle' | 'inactive' | 'released' | 'starting' | 'failed'; label: string };
 
-export function stateOf(session: Session | null, chat: ChatRecord | null, t: (token: string) => string): State {
+// waiting is how many requests the session's agent holds as a view heard them, null to take the Host's record's count.
+export function stateOf(session: Session | null, chat: ChatRecord | null, t: (token: string) => string, waiting: number | null = null): State {
   if (chat?.starting) return { state: 'starting', label: t('state.starting') };
   if (!session && chat?.startFailure) return { state: 'failed', label: t('state.failed') };
   if (!session) return chat?.releasedAt ? { state: 'released', label: t('state.released') } : { state: 'released', label: t('state.ended') };
   if (!session.isActive()) return { state: 'inactive', label: t('state.inactive') };
   // Its turn runs too, but waiting for the person's approval is what they can act on.
-  if (session.pendingPermissions() > 0) return { state: 'approval', label: t('state.approval') };
+  if ((waiting ?? session.pendingPermissions()) > 0) return { state: 'approval', label: t('state.approval') };
   const turn = session.currentTurn();
   if (turn && turn.startedAt !== null) return { state: 'running', label: t('state.running') };
   if (turn) return { state: 'queued', label: t('state.queued') };

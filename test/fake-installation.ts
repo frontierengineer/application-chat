@@ -181,6 +181,9 @@ export class FakeSession {
   // The agent's requests that wait on a person, oldest first, each answer a caller gave, and what answering next
   // answers instead.
   held: PermissionRequest[] = [];
+  // How many the Host's record counts, as the worker last reported them, a few seconds behind; null keeps it on the
+  // requests held.
+  reported: number | null = null;
   readonly answers: { requestId: string; optionId: string }[] = [];
   answerFailure: Failure | { ok: false; unavailable: true; message: string } | null = null;
   private turns = 0;
@@ -216,7 +219,13 @@ export class FakeSession {
   commands() { return []; }
   promptCapabilities(): PromptCapabilities { return this.capabilities; }
   permissionMode(): PermissionMode { return this.permissionModeState; }
-  pendingPermissions(): number { return this.held.length; }
+  pendingPermissions(): number { return this.reported ?? this.held.length; }
+
+  // The worker's report reaching the Host's record, told through sessions.onChanged.
+  reportPending(count: number | null): void {
+    this.reported = count;
+    this.installation.changed('session', this.id);
+  }
 
   // The agent reporting itself as it opens, told through sessions.onChanged as the Application context tells it.
   report(available: SessionMode[], current: string | null): void {

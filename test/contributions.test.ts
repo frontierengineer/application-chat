@@ -101,9 +101,15 @@ test('every language has every token, and every token the code uses is there', (
   for (const token of used) assert.ok(tokens.has(token), `token ${token} is in translations.json`);
 });
 
+test('every description ends as a sentence, as Frontier says its own words after one, such as a badge\'s state in the dock', () => {
+  const surface = contributions.surface ?? {};
+  const described = [...(surface.panels ?? []), ...(surface.actions ?? []), ...(surface.badges ?? []), ...(surface.deckPresets ?? [])];
+  for (const entry of described) assert.match(entry.description ?? '.', /[.?!]$/, `${entry.id}'s description ends as a sentence`);
+});
+
 test('Chat offers a badge for the dock that counts the chats waiting for approval, and opens the one that waited longest', () => {
   const chatIcon = contributions.surface?.panels?.find((panel) => panel.id === 'chat')?.icon;
-  assert.deepEqual(contributions.surface?.badges, [{ id: 'approvals', title: 'Approvals', icon: chatIcon, description: 'Chats whose agent waits for your approval', actionId: 'open-approval' }]);
+  assert.deepEqual(contributions.surface?.badges, [{ id: 'approvals', title: 'Approvals', icon: chatIcon, description: 'Chats whose agent waits for your approval.', actionId: 'open-approval' }]);
   const action = contributions.surface?.actions?.find((entry) => entry.id === 'open-approval');
   assert.ok(action && action.title.length > 0 && action.description.length > 0, 'the badge\'s action is declared');
   assert.equal(action?.input, undefined, 'it asks nothing, as a press of the badge gives nothing');

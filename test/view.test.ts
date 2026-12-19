@@ -462,6 +462,33 @@ test('an agent asking for approval: the composer\'s Permissions select sets how 
   await page.close();
 });
 
+test('the open chat says it waits for approval as its agent asks, and stops as the request is answered, a few seconds before the Host\'s record has it; the list of chats and the badge go by the record', {}, async () => {
+  const page = await open('deck');
+  await startChat(page, 'Fix the flaky login test');
+  await page.getByLabel('Prompt', { exact: true }).fill('Run the suite');
+  await page.getByLabel('Prompt', { exact: true }).press('Enter');
+  await page.getByRole('button', { name: 'Stop', exact: true }).waitFor();
+  const row = page.locator('frontier-transcript [data-part="permission"]');
+  const header = page.locator('.conversation-header frontier-badge[data-state]').first();
+  const listed = page.locator('.list-pane [data-state]').first();
+  const badge = () => page.evaluate<{ badgeId: string; text?: string; variant?: string | null } | undefined>('window.badgeUpdates.at(-1)');
+  const states = async () => [await header.getAttribute('data-state'), await listed.getAttribute('data-state'), (await badge())?.text ?? ''];
+  await eventually(async () => JSON.stringify(await states()) === JSON.stringify(['running', 'running', '']), 'the turn to run');
+  // The worker reports what its agent holds every few seconds, so the Host's record does not count the request yet.
+  await page.evaluate("(() => { const session = window.installation.sessionMap.get('session-1'); session.reportPending(0); session.emit({ type: 'tool_call', callId: 'call-test', name: 'Bash', input: { command: 'npm test' }, partial: false, toolKind: 'execute', status: 'pending', locations: [], content: [], timestamp: window.installation.now() }); session.ask({ requestId: 'r1', callId: 'call-test', title: 'npm test', toolKind: 'execute' }); })()");
+  await row.waitFor();
+  await eventually(async () => JSON.stringify(await states()) === JSON.stringify(['approval', 'running', '']), 'the header to say it waits as the row shows, the list and the badge on the record');
+  await page.evaluate("window.installation.sessionMap.get('session-1').reportPending(1)");
+  await eventually(async () => JSON.stringify(await states()) === JSON.stringify(['approval', 'approval', '1']), 'the list and the badge to follow the record');
+  // Answered, the header says so at once; the record counts the request a few seconds longer.
+  await row.getByRole('button', { name: 'Allow', exact: true }).click();
+  await eventually(async () => (await row.count()) === 0, 'the answered request to leave');
+  await eventually(async () => JSON.stringify(await states()) === JSON.stringify(['running', 'approval', '1']), 'the header to say it runs again');
+  await page.evaluate("window.installation.sessionMap.get('session-1').reportPending(null)");
+  await eventually(async () => JSON.stringify(await states()) === JSON.stringify(['running', 'running', '']), 'the list and the badge to follow the record');
+  await page.close();
+});
+
 test('real-time talk takes no spoken answer to a request: what is said while the agent waits is not sent, and talk carries on once the request is answered on screen', {}, async () => {
   const page = await open('deck');
   await startChat(page, 'Fix the flaky login test');

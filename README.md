@@ -142,7 +142,9 @@ named Chat, which starts empty.
   cancelled with its turn. A press another surface beat is said lightly, and
   one Frontier could not deliver says why and leaves the buttons to be pressed
   again. Chats, and the chat's header, mark a chat whose agent waits as Waits
-  for approval, before Running.
+  for approval, before Running. The open chat's header says so as the request
+  shows, and stops as it is answered; Chats goes by the Host's record of each
+  session, which the worker's report brings a few seconds later.
 
 A chat whose agent has held a request a minute unanswered raises a
 notification, "“title” waits for your approval", its body the agent's words for
@@ -161,8 +163,9 @@ says why.
 
 The **Approvals** badge, which a person may pin to the workstation's badge
 dock, counts the chats whose agent waits for approval, in warning tone, and
-says nothing at none. Each open Chat panel keeps it, from the sessions'
-pending requests. Pressed, it opens the chat that has waited longest.
+says nothing at none. Each open Chat panel keeps it, from the Host's record of
+the sessions' pending requests, which every panel reads alike. Pressed, it
+opens the chat that has waited longest.
 
 Chat's sessions are public, so the Sessions view, agents and other
 Applications see them. Everything Chat keeps is in its store, the same on
