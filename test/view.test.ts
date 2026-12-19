@@ -574,6 +574,30 @@ test('the mode select shows once the agent reports its modes, after the chat ope
   await page.close();
 });
 
+test('the commands the agent offers show in the composer bar once it lists them, never in the transcript, follow a list it changes, and one chosen starts the prompt', {}, async () => {
+  const page = await open('deck');
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  await page.getByLabel('Prompt', { exact: true }).fill('Review the relay');
+  await page.getByLabel('Prompt', { exact: true }).press('Enter');
+  await page.locator('[data-part="user"]').first().waitFor();
+  const commands = page.getByLabel('Commands', { exact: true });
+  assert.equal(await commands.count(), 0, 'no commands before the agent lists them');
+  await page.evaluate("window.installation.sessionMap.get('session-1').listCommands([{ name: 'review', description: 'Review the branch' }, { name: 'init', description: '' }])");
+  await commands.waitFor({ timeout: 3000 });
+  assert.deepEqual(await commands.locator('option').allTextContents(), ['Commands', '/review', '/init']);
+  assert.deepEqual([await commands.getAttribute('data-size'), await commands.getAttribute('data-variant')], ['small', 'ghost'], "the Design System's small ghost select");
+  assert.equal(await page.locator('frontier-transcript [data-part="commands"]').count(), 0, 'the transcript holds no list of commands');
+  await page.getByLabel('Prompt', { exact: true }).fill('the queue');
+  await commands.selectOption('review');
+  assert.equal(await page.getByLabel('Prompt', { exact: true }).inputValue(), '/review the queue');
+  assert.equal(await commands.inputValue(), '', 'the select goes back to its name once a command is chosen');
+  await commands.selectOption('init');
+  assert.equal(await page.getByLabel('Prompt', { exact: true }).inputValue(), '/init the queue', 'a second command takes the place of the first');
+  await page.evaluate("window.installation.sessionMap.get('session-1').listCommands([{ name: 'compact', description: 'Compacts the conversation' }])");
+  await eventually(async () => JSON.stringify(await commands.locator('option').allTextContents()) === JSON.stringify(['Commands', '/compact']), 'the list the agent changed to');
+  await page.close();
+});
+
 test('the compact panel shows the list or one chat at a time, with a way back', {}, async () => {
   const page = await open('compact', { width: 390, height: 780 });
   await page.getByRole('heading', { name: 'Chats' }).waitFor();

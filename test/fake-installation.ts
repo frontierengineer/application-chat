@@ -10,6 +10,7 @@ import type {
   Result,
   RuntimeOnWorker,
   SessionCreateOptions,
+  SessionCommand,
   SessionMode,
   SessionModel,
   SessionPromptOptions,
@@ -165,6 +166,7 @@ export class FakeSession {
   // Empty until the agent reports its modes, which it does once it opens, after the session is created.
   modeState: { current: string | null; available: SessionMode[] } = { current: null, available: [] };
   modelState: SessionModel | null = null;
+  commandState: SessionCommand[] = [];
   capabilities: PromptCapabilities = { image: true, audio: false, embeddedContext: true };
   history: TranscriptEvent[] = [];
   replay = true;
@@ -216,7 +218,7 @@ export class FakeSession {
   isActive(): boolean { return this.active; }
   inactiveReason(): string | null { return this.active ? null : this.reason; }
   modes() { return this.modeState; }
-  commands() { return []; }
+  commands(): SessionCommand[] { return [...this.commandState]; }
   promptCapabilities(): PromptCapabilities { return this.capabilities; }
   permissionMode(): PermissionMode { return this.permissionModeState; }
   pendingPermissions(): number { return this.reported ?? this.held.length; }
@@ -230,6 +232,12 @@ export class FakeSession {
   // The agent reporting itself as it opens, told through sessions.onChanged as the Application context tells it.
   report(available: SessionMode[], current: string | null): void {
     this.modeState = { current, available };
+    this.installation.changed('session', this.id);
+  }
+
+  // The agent listing the commands it offers, told through sessions.onChanged as the Application context tells it.
+  listCommands(commands: SessionCommand[]): void {
+    this.commandState = commands;
     this.installation.changed('session', this.id);
   }
 

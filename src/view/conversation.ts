@@ -47,11 +47,11 @@ interface TranscriptPermission {
 // Every word the transcript draws, each a token of translations.json: copyMessage is transcript.copy_message.
 const TRANSCRIPT_LABELS = [
   'you', 'agent', 'thought', 'thinking', 'working', 'copy', 'copied', 'copyMessage', 'input', 'output', 'raw', 'locations', 'plan',
-  'mode', 'modeChanged', 'commands', 'context', 'created', 'noOutput', 'seconds', 'pending', 'in_progress', 'completed', 'failed',
+  'mode', 'modeChanged', 'context', 'created', 'noOutput', 'seconds', 'pending', 'in_progress', 'completed', 'failed',
   'cancelled', 'max_tokens', 'max_turn_requests', 'refusal', 'turnFailed', 'error', 'warning', 'diffApproximate', 'image', 'audio',
   'kind_read', 'kind_edit', 'kind_delete', 'kind_move', 'kind_search', 'kind_execute', 'kind_think', 'kind_fetch', 'kind_switch_mode', 'kind_other',
   'info_thought', 'info_tool', 'info_raw', 'info_copy', 'info_copyMessage', 'info_location', 'info_link', 'info_attachment',
-  'info_commands', 'info_command', 'info_mode', 'info_usage',
+  'info_mode', 'info_usage',
   'permission', 'permissionCommand', 'waitingApproval', 'info_permission',
 ] as const;
 
@@ -305,12 +305,6 @@ export class Conversation {
     this.transcript.addEventListener('frontier-permission', (event) => {
       const { requestId, optionId } = (event as CustomEvent<{ requestId: string; optionId: string }>).detail;
       void this.answer(requestId, optionId);
-    });
-    this.transcript.addEventListener('frontier-command', (event) => {
-      const name = (event as CustomEvent<{ name: string }>).detail.name;
-      this.textarea.value = `/${name} ${this.textarea.value.replace(/^\/\S*\s*/, '')}`;
-      this.autosize();
-      this.textarea.focus();
     });
   }
 
@@ -585,12 +579,12 @@ export class Conversation {
     return null;
   }
 
-  // The runtime, and the model and mode where the agent lets them change, sit in the composer's bar.
+  // The runtime, the model and mode where the agent lets them change, and the commands it offers sit in the composer's bar.
   private drawChoices(): void {
     const t = this.host.t;
     const session = this.handle.session();
     // Drawn again only when what it shows changes, so an open select is never replaced under the person.
-    const signature = JSON.stringify([this.host.runtimeTitle(this.handle.runtimeId), session?.id ?? null, session?.model() ?? null, session?.modes() ?? null, this.handle.models(), session?.permissionMode() ?? null, this.handle.permissionModes()]);
+    const signature = JSON.stringify([this.host.runtimeTitle(this.handle.runtimeId), session?.id ?? null, session?.model() ?? null, session?.modes() ?? null, session?.commands() ?? [], this.handle.models(), session?.permissionMode() ?? null, this.handle.permissionModes()]);
     if (signature === this.choicesSignature) return;
     this.choicesSignature = signature;
     // The transcript names a mode by the name the agent gives it; a new list redraws it, so it is set only when it changes.
@@ -631,8 +625,27 @@ export class Conversation {
         });
         choices.push(select);
       }
+      const commands = session.commands();
+      if (commands.length > 0) {
+        const select = h('select', { 'aria-label': t('conversation.commands'), 'data-size': 'small', 'data-variant': 'ghost', ...info(t('conversation.commands'), t('info.commands')) },
+          h('option', { value: '', selected: true }, t('conversation.commands')),
+          ...commands.map((command) => h('option', { value: command.name, title: command.description || undefined }, `/${command.name}`)));
+        select.addEventListener('change', () => {
+          if (select.value === '') return;
+          this.startWith(select.value);
+          select.value = '';
+        });
+        choices.push(select);
+      }
     }
     this.choices.replaceChildren(...choices);
+  }
+
+  // A command chosen takes the place of any the prompt starts with.
+  private startWith(command: string): void {
+    this.textarea.value = `/${command} ${this.textarea.value.replace(/^\/\S*\s*/, '')}`;
+    this.autosize();
+    this.textarea.focus();
   }
 
   // How far the agent acts without asking, of the modes its runtime offers, and the one it is in though the runtime no
