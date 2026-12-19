@@ -3,6 +3,7 @@ import type {
   AvailableModelVersion,
   Field,
   FieldValues,
+  PermissionMode,
   Project,
   ProjectWorkspace,
   Runtime,
@@ -10,7 +11,7 @@ import type {
   SurfaceContext,
   Worker,
 } from '../../../application';
-import { type CreateChatInput, type CreateChatOutput, applicationId } from '../shared.ts';
+import { type CreateChatInput, type CreateChatOutput, applicationId, isPermissionMode, offeredModes, permissionModeKey } from '../shared.ts';
 import { ds, h, icon, info, say } from './dom.ts';
 import type { ViewEnvironment } from './environment.ts';
 
@@ -45,6 +46,8 @@ interface Data {
   workers: Worker[];
   projects: Project[];
   definitions: AgentDefinitionSummary[];
+  // The permission mode the last chat started from this form started in, kept in Chat's store; null for none yet.
+  permissionMode: PermissionMode | null;
 }
 
 function settingInput(field: Field, value: string | number | boolean | undefined): HTMLElement {
@@ -93,7 +96,7 @@ export class NewChatForm {
   readonly element: HTMLElement;
   private readonly body: HTMLElement;
   private readonly host: NewChatHost;
-  private data: Data = { runtimes: [], workers: [], projects: [], definitions: [] };
+  private data: Data = { runtimes: [], workers: [], projects: [], definitions: [], permissionMode: null };
   private runtimeId = '';
   private workerId = '';
   private modelId = '';
@@ -102,6 +105,8 @@ export class NewChatForm {
   private projectId = '';
   // '' for a new worktree of the project, or the id of a workspace of it to share.
   private workspaceId = '';
+  // The permission mode the person chose in this form; null until they choose one.
+  private permissionMode: PermissionMode | null = null;
   // The Surface's last choices are taken once, as the form first loads; after that the form keeps the person's own.
   private remembered = false;
   private busy = false;
@@ -185,17 +190,19 @@ export class NewChatForm {
 
   async load(): Promise<void> {
     const context = this.host.context;
-    const [runtimes, workers, projects, definitions] = await Promise.all([
+    const [runtimes, workers, projects, definitions, permissionMode] = await Promise.all([
       context.runtimes.list(),
       context.workers.list(),
       context.projects.list(),
       context.agentDefinitions.list(),
+      context.store.getJson<unknown>(permissionModeKey),
     ]);
     this.data = {
       runtimes: runtimes.ok ? runtimes.value : [],
       workers: workers.ok ? workers.value : [],
       projects: projects.ok ? projects.value : [],
       definitions: definitions.ok ? definitions.value : [],
+      permissionMode: permissionMode.ok && isPermissionMode(permissionMode.value) ? permissionMode.value : null,
     };
     if (runtimes.ok) this.host.runtimesListed(runtimes.value);
     const failed = [runtimes, workers].find((answer) => !answer.ok);
@@ -273,6 +280,13 @@ export class NewChatForm {
 
   private offered(modelId: string): boolean {
     return this.versions().some((group) => group.versions.some((version) => version.id === modelId));
+  }
+
+  // The permission mode the chat starts in: the person's choice here, else the one the last chat started in, else
+  // Allow everything, as Frontier's default, of the modes the runtime chosen offers; null where it offers none.
+  private chosenPermissionMode(): PermissionMode | null {
+    const offered = offeredModes(this.runtime()?.permissionModes);
+    return [this.permissionMode, this.data.permissionMode, 'allow' as const].find((mode) => mode !== null && offered.includes(mode)) ?? offered[0] ?? null;
   }
 
   private projectsHere(): Project[] {
@@ -354,6 +368,7 @@ export class NewChatForm {
       field(t('new.runtime'), runtimeSelect, t('info.runtime')),
       field(t('new.model'), searchable(modelSelect, t('new.find_model'), t('new.no_model')), t('info.model'), groups.length === 0 ? t('new.no_models') : null),
       ...settingFields,
+      ...this.drawPermissions(),
     );
     const definition = this.definition.value;
     this.definition.replaceChildren(
@@ -396,6 +411,21 @@ export class NewChatForm {
     const where = elsewhere.length > 0 ? t('new.ready_elsewhere', { runtime: runtime.title, workers: elsewhere.map((entry) => entry.title()).join(', ') }) : '';
     const moves = elsewhere.map((entry) => h('button', { type: 'button', 'data-size': 'small', ...info(t('new.use_worker', { worker: entry.title() }), t('info.use_worker')), onclick: () => this.chooseWorker(entry.id) }, t('new.use_worker', { worker: entry.title() })));
     this.readiness.replaceChildren(h('p', {}, [said, where].filter((part) => part !== '').join(' ')), ...(moves.length > 0 ? [ds('frontier-row', { gap: '2', wrap: true }, ...moves)] : []));
+  }
+
+  // How far the agent acts without asking the person, of the modes the runtime offers, what the one chosen means said
+  // under it.
+  private drawPermissions(): HTMLElement[] {
+    const t = this.host.t;
+    const chosen = this.chosenPermissionMode();
+    if (chosen === null) return [];
+    const select = h('select', { name: 'permissionMode' },
+      ...offeredModes(this.runtime()?.permissionModes).map((mode) => h('option', { value: mode, selected: mode === chosen, title: t(`permission.${mode}_description`) }, t(`permission.${mode}`))));
+    select.addEventListener('change', () => {
+      this.permissionMode = isPermissionMode(select.value) ? select.value : null;
+      this.draw();
+    });
+    return [field(t('new.permissions'), select, t('info.permission_mode'), t(`permission.${chosen}_description`))];
   }
 
   // The project chosen, and the workspace of it chosen, when the chat is to work in a project.
@@ -458,6 +488,8 @@ export class NewChatForm {
     const settings: FieldValues = Object.fromEntries(Object.entries(this.settings).filter(([key]) => keys.has(key)));
     if (this.modelId !== '') input.model = { modelId: this.modelId, settings };
     if (this.definition.value !== '') input.agentDefinitionId = this.definition.value;
+    const permissionMode = this.chosenPermissionMode();
+    if (permissionMode !== null) input.permissionMode = permissionMode;
     const project = this.chosenProject();
     const workspace = this.chosenWorkspace();
     if (workspace !== null) input.workspaceId = workspace.id;
@@ -478,6 +510,12 @@ export class NewChatForm {
         projectId: project?.id ?? '',
         workIn: workspace?.kind === 'checkout' ? 'checkout' : 'new',
       });
+      // The mode is the person's, whichever Surface they start their next chat on, so Chat's store keeps it. A mode not
+      // kept leaves the next chat on the one kept before.
+      if (permissionMode !== null) {
+        this.data.permissionMode = permissionMode;
+        void this.host.context.store.putJson({ key: permissionModeKey, value: permissionMode });
+      }
       this.prompt.value = '';
       this.title.value = '';
       this.workName.value = '';

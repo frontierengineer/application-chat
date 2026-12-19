@@ -1,6 +1,9 @@
 import type {
   AvailableModelVersion,
   Field,
+  PermissionEvent,
+  PermissionMode,
+  PermissionRequest,
   Result,
   Session,
   SpeechSynthesis,
@@ -12,7 +15,7 @@ import type {
   TurnEvent,
   TurnFinishedEvent,
 } from '../../../application';
-import { type ChatPrompt, type ChatRecord, keptUsage, promptText, startsAfresh } from '../shared.ts';
+import { type ChatPrompt, type ChatRecord, isPermissionMode, keptUsage, offeredModes, promptText, startsAfresh } from '../shared.ts';
 import { withoutSpoken } from '../spoken.ts';
 import { failedToast, failure } from '../text.ts';
 import { type Attachment, buildPrompt } from './attachments.ts';
@@ -23,12 +26,22 @@ import { bytes, clock } from './format.ts';
 import { Realtime, type RealtimeState } from './realtime.ts';
 import { KnownUsage } from './usage.ts';
 
-// The Design System's frontier-transcript, as this view holds it: it draws every event it is fed.
+// The Design System's frontier-transcript, as this view holds it: it draws every event it is fed, and each request of
+// the agent that waits on the person, with a button for each of its options.
 interface TranscriptElement extends HTMLElement {
   apply(events: TranscriptEvent | readonly TranscriptEvent[]): void;
   replay(history: readonly TranscriptEvent[]): void;
   labels: Record<string, string>;
   modes: readonly SessionMode[];
+  permissions: readonly TranscriptPermission[];
+}
+
+interface TranscriptPermission {
+  readonly requestId: string;
+  readonly callId: string;
+  readonly title: string;
+  readonly toolKind: PermissionRequest['toolKind'];
+  readonly options: readonly { readonly optionId: string; readonly name: string; readonly kind: PermissionRequest['options'][number]['kind'] }[];
 }
 
 // Every word the transcript draws, each a token of translations.json: copyMessage is transcript.copy_message.
@@ -39,6 +52,7 @@ const TRANSCRIPT_LABELS = [
   'kind_read', 'kind_edit', 'kind_delete', 'kind_move', 'kind_search', 'kind_execute', 'kind_think', 'kind_fetch', 'kind_switch_mode', 'kind_other',
   'info_thought', 'info_tool', 'info_raw', 'info_copy', 'info_copyMessage', 'info_location', 'info_link', 'info_attachment',
   'info_commands', 'info_command', 'info_mode', 'info_usage',
+  'permission', 'permissionCommand', 'waitingApproval', 'info_permission',
 ] as const;
 
 export function transcriptLabels(t: (token: string) => string): Record<string, string> {
@@ -54,6 +68,11 @@ export interface ChatHandle {
   meta(): string;
   session(): Session | null;
   models(): { label: string; versions: AvailableModelVersion[] }[];
+  // The permission modes its runtime offers.
+  permissionModes(): readonly PermissionMode[];
+  // Keeps a permission mode its session was set to, so a chat resumed on a fresh session starts in it; null where
+  // nothing keeps one, as for a session no chat runs.
+  keepPermissionMode: ((mode: PermissionMode) => Promise<Result>) | null;
   // spoken when the person said it in real time, so the agent is told its reply is read aloud.
   prompt(prompt: ChatPrompt, spoken: boolean): Promise<Result<{ turnId: string | null; queued: boolean }>>;
   release(): Promise<Result>;
@@ -104,6 +123,8 @@ export class Conversation {
   private historyProblem: string | null = null;
   private lastFinished: TurnFinishedEvent | null = null;
   private queued: { turnId: string; text: string } | null = null;
+  // The agent's requests that wait on the person, oldest first.
+  private requests: PermissionRequest[] = [];
   private attachments: Attachment[] = [];
   private ticker = 0;
   private reloadTimer = 0;
@@ -277,6 +298,10 @@ export class Conversation {
       const { path, line } = (event as CustomEvent<{ path: string; line: number | null }>).detail;
       void this.openFile(path, line);
     });
+    this.transcript.addEventListener('frontier-permission', (event) => {
+      const { requestId, optionId } = (event as CustomEvent<{ requestId: string; optionId: string }>).detail;
+      void this.answer(requestId, optionId);
+    });
     this.transcript.addEventListener('frontier-command', (event) => {
       const name = (event as CustomEvent<{ name: string }>).detail.name;
       this.textarea.value = `/${name} ${this.textarea.value.replace(/^\/\S*\s*/, '')}`;
@@ -319,10 +344,56 @@ export class Conversation {
     if (session) this.lastSession = session;
     this.lastFinished = null;
     this.queued = null;
+    this.requests = [];
+    this.drawPermissions();
     if (!session) return;
     this.subscriptions.push(session.transcript.follow((event) => this.onEvent(event)));
     this.subscriptions.push(session.watchTurns((event) => this.onTurn(event)));
+    this.subscriptions.push(session.watchPermissions((event) => this.onPermission(session.id, event)));
     void this.loadHistory(session);
+  }
+
+  // A request asked, handed over again as the view follows the session anew, or settled: answered here or elsewhere,
+  // allowed as the mode became Allow everything, cancelled with its turn, or gone with the agent.
+  private onPermission(sessionId: string, event: PermissionEvent): void {
+    if (sessionId !== this.boundSessionId) return;
+    if (event.type === 'permission.asked') {
+      if (this.requests.some((request) => request.requestId === event.request.requestId)) return;
+      this.requests = [...this.requests, event.request].sort((one, other) => one.askedAt - other.askedAt);
+    } else {
+      if (!this.requests.some((request) => request.requestId === event.requestId)) return;
+      this.requests = this.requests.filter((request) => request.requestId !== event.requestId);
+    }
+    this.drawPermissions();
+  }
+
+  // The requests drawn in the transcript, each set afresh so the Design System takes its buttons up again, and real time
+  // told whether the agent waits on the person, as it takes no spoken answer.
+  private drawPermissions(): void {
+    this.transcript.permissions = this.requests.map(({ requestId, callId, title, toolKind, options }) => ({
+      requestId, callId, title, toolKind, options: options.map(({ optionId, name, kind }) => ({ optionId, name, kind })),
+    }));
+    this.realtime.approval(this.requests.length > 0);
+  }
+
+  // A button of a request pressed. What came of it shows as the request settles; only why it did not is said: lightly
+  // where another Surface answered first, as the request has left the transcript already, and otherwise as any choice
+  // not taken, the request's buttons taken up again to be pressed once more.
+  private async answer(requestId: string, optionId: string): Promise<void> {
+    const t = this.host.t;
+    const session = this.handle.session();
+    if (!session) {
+      this.reportChoice(t('failed.permission'), failure(t('app.session_gone'), false));
+      return;
+    }
+    const answer = await session.answerPermission(requestId, optionId);
+    if (answer.ok) return;
+    if (!answer.unavailable && answer.detail?.kind === 'settled') {
+      this.reportChoice(t('failed.permission'), { ok: false, unavailable: true, message: t('conversation.already_answered') });
+      return;
+    }
+    this.drawPermissions();
+    this.reportChoice(t('failed.permission'), answer);
   }
 
   // The usage drawn starts from what the chat's record keeps, so a chat shows it as it opens, and takes what the Host
@@ -502,7 +573,7 @@ export class Conversation {
     const t = this.host.t;
     const session = this.handle.session();
     // Drawn again only when what it shows changes, so an open select is never replaced under the person.
-    const signature = JSON.stringify([this.host.runtimeTitle(this.handle.runtimeId), session?.id ?? null, session?.model() ?? null, session?.modes() ?? null, this.handle.models()]);
+    const signature = JSON.stringify([this.host.runtimeTitle(this.handle.runtimeId), session?.id ?? null, session?.model() ?? null, session?.modes() ?? null, this.handle.models(), session?.permissionMode() ?? null, this.handle.permissionModes()]);
     if (signature === this.choicesSignature) return;
     this.choicesSignature = signature;
     // The transcript names a mode by the name the agent gives it; a new list redraws it, so it is set only when it changes.
@@ -532,6 +603,8 @@ export class Conversation {
         const model = session.model();
         if (model) choices.push(ds('frontier-badge', {}, model.modelId));
       }
+      const permissions = this.permissionControl(session);
+      if (permissions) choices.push(permissions);
       const modes = session.modes();
       if (modes.available.length > 0) {
         const select = h('select', { 'aria-label': t('conversation.mode'), 'data-size': 'small', 'data-variant': 'ghost', ...info(t('conversation.mode'), t('info.mode')) },
@@ -543,6 +616,26 @@ export class Conversation {
       }
     }
     this.choices.replaceChildren(...choices);
+  }
+
+  // How far the agent acts without asking, of the modes its runtime offers, and the one it is in though the runtime no
+  // longer offers it; a change applies at once, and is kept for a session the chat resumes on.
+  private permissionControl(session: Session): HTMLElement | null {
+    const t = this.host.t;
+    const current = session.permissionMode();
+    const offered = offeredModes(this.handle.permissionModes());
+    if (offered.length === 0) return null;
+    const shown = offeredModes([...offered, current]);
+    const select = h('select', { 'aria-label': t('conversation.permissions'), 'data-size': 'small', 'data-variant': 'ghost', ...info(t('conversation.permissions'), t('info.chat_permission_mode')) },
+      ...shown.map((mode) => h('option', { value: mode, selected: mode === current, title: t(`permission.${mode}_description`) }, t(`permission.${mode}`))));
+    select.addEventListener('change', async () => {
+      const mode = select.value;
+      if (!isPermissionMode(mode)) return;
+      const answer = await session.setPermissionMode(mode);
+      this.reportChoice(t('failed.permission_mode'), answer);
+      if (answer.ok) void this.handle.keepPermissionMode?.(mode);
+    });
+    return select;
   }
 
   private settingControl(session: Session, field: Field, values: Record<string, string | number | boolean>): HTMLElement {
@@ -723,7 +816,7 @@ export class Conversation {
     say(this.realtimeButton, label, on ? t('info.realtime_stop') : t('info.realtime'));
     const parts: (HTMLElement | string)[] = [];
     if (state.phase !== 'off' && state.phase !== 'failed') {
-      parts.push(ds('frontier-badge', { 'data-tone': state.phase === 'hearing' ? 'success' : state.phase === 'speaking' ? 'info' : 'muted', 'data-state': state.phase }, t(`realtime.${state.phase}`)));
+      parts.push(ds('frontier-badge', { 'data-tone': state.phase === 'hearing' ? 'success' : state.phase === 'speaking' ? 'info' : state.phase === 'approval' ? 'warning' : 'muted', 'data-state': state.phase }, t(`realtime.${state.phase}`)));
     }
     if (state.heard !== '') parts.push(h('q', { class: 'heard' }, state.heard));
     if (state.problem !== null) parts.push(h('span', { class: 'realtime-problem', 'data-tone': 'danger', role: 'alert' }, state.problem));

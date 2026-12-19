@@ -478,3 +478,160 @@ test('a chat recorded before its usage was kept takes it from its next turn', as
   await settle();
   assert.deepEqual(usageIn(installation, 'old'), ['agent-old', 12_000, 0.01]);
 });
+
+// Lets every promise the methods left running settle, where setTimeout is the test's own.
+const drained = async (): Promise<void> => {
+  for (let round = 0; round < 20; round += 1) await new Promise((resolve) => setImmediate(resolve));
+};
+
+test('a chat starts in the permission mode chosen, which its record keeps through a change and a release, so a chat resumed on a fresh session starts in it again', async () => {
+  const { installation, call } = setup();
+  installation.runtimes[0]!.permissionModes = ['ask', 'auto', 'allow'];
+  installation.addRuntime('opencode', 'OpenCode', ['w1']);
+  const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', prompt: 'Fix the flaky test', permissionMode: 'ask' }));
+  assert.deepEqual(installation.createOptions[0], { runtimeId: 'claude', workerId: 'w1', permissionMode: 'ask' });
+  const at = `chats/${created.chatId}`;
+  assert.equal((installation.store.peek(at) as ChatRecord).permissionMode, 'ask');
+  assert.equal(installation.sessionMap.get('session-1')?.permissionMode(), 'ask');
+
+  // The person changes it while the session runs, elsewhere than in Chat: the release keeps the session's own.
+  assert.deepEqual(await installation.sessionMap.get('session-1')!.setPermissionMode('auto'), { ok: true, value: undefined });
+  assert.deepEqual(value(await call('release-chat', { chatId: created.chatId })), { released: true });
+  assert.equal((installation.store.peek(at) as ChatRecord).permissionMode, 'auto');
+  const sent = value(await call<PromptChatOutput>('prompt-chat', { chatId: created.chatId, prompt: 'carry on' }));
+  assert.deepEqual(installation.createOptions[1], { runtimeId: 'claude', workerId: 'w1', agentSessionId: 'agent-session-1', permissionMode: 'auto' });
+  assert.equal(installation.sessionMap.get(sent.sessionId as string)?.permissionMode(), 'auto');
+
+  // A chat started naming none starts in Frontier's default, and its record names none.
+  const plain = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1' }));
+  assert.equal((installation.store.peek(`chats/${plain.chatId}`) as ChatRecord).permissionMode, undefined);
+  assert.equal(installation.createOptions[2]?.permissionMode, undefined);
+
+  const unknown = failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w1', permissionMode: 'sometimes' }));
+  assert.equal(unknown.field, 'permissionMode');
+  assert.equal(unknown.message, translations['error.permission_mode']);
+  const notOffered = failureOf(await call('create-chat', { runtimeId: 'opencode', workerId: 'w1', permissionMode: 'auto' }));
+  assert.equal(notOffered.field, 'permissionMode');
+  assert.equal(notOffered.message, 'OpenCode does not offer Auto.');
+  assert.equal(installation.createOptions.length, 3, 'a mode refused starts nothing');
+});
+
+test('a request a chat\'s agent holds a minute unanswered raises one notification keyed by its session, which a second request replaces and its answer withdraws; one answered sooner raises none', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2026-12-19T12:00:00Z') });
+  const { installation, call } = setup();
+  installation.agent = () => undefined;
+  const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', title: 'Flaky test', prompt: 'Fix the flaky test', permissionMode: 'ask' }));
+  const session = installation.sessionMap.get(created.sessionId as string)!;
+  await drained();
+
+  session.ask({ requestId: 'r1', callId: 'c1', title: 'npm test', toolKind: 'execute' });
+  await drained();
+  context.mock.timers.tick(59_999);
+  await drained();
+  assert.deepEqual(installation.notified, [], 'a person who is watching answers within the minute, and is not pinged');
+  context.mock.timers.tick(1);
+  await drained();
+  assert.deepEqual(installation.notified, [{ title: '“Flaky test” waits for your approval', body: 'npm test', priority: 'normal', key: `permission:${session.id}` }]);
+  context.mock.timers.tick(120_000);
+  await drained();
+  assert.equal(installation.notified.length, 1, 'one request raises one notification, however long it waits');
+
+  // A second request of the same session takes the first one's place, by its key.
+  session.ask({ requestId: 'r2', callId: 'c2', title: 'Edit src/login.ts', toolKind: 'edit' });
+  context.mock.timers.tick(60_000);
+  await drained();
+  assert.deepEqual(installation.notified.slice(1), [{ title: '“Flaky test” waits for your approval', body: 'Edit src/login.ts', priority: 'normal', key: `permission:${session.id}` }]);
+
+  // One answered, or settled, within the minute raises none.
+  session.ask({ requestId: 'r3', callId: 'c3', title: 'git push', toolKind: 'execute' });
+  context.mock.timers.tick(30_000);
+  assert.deepEqual(await session.answerPermission('r3', 'reject'), { ok: true, value: undefined });
+  session.ask({ requestId: 'r4', callId: 'c4', title: 'rm -rf dist', toolKind: 'delete' });
+  context.mock.timers.tick(10_000);
+  session.settle('r4', 'canceled');
+  context.mock.timers.tick(120_000);
+  await drained();
+  assert.equal(installation.notified.length, 2);
+  assert.deepEqual([...installation.shownNotifications.keys()], ['notification-2'], 'the second request\'s took the first one\'s place');
+
+  // The one shown answered, the request that still waits from before is raised again in its place; that one settled
+  // too, the notification is withdrawn.
+  assert.deepEqual(await session.answerPermission('r2', 'allow'), { ok: true, value: undefined });
+  await drained();
+  assert.deepEqual(installation.notified.slice(2), [{ title: '“Flaky test” waits for your approval', body: 'npm test', priority: 'normal', key: `permission:${session.id}` }]);
+  assert.deepEqual(installation.withdrawn, [], 'one taking its place needs none withdrawn');
+  session.settle('r1', 'canceled');
+  await drained();
+  assert.deepEqual(installation.withdrawn, ['notification-3']);
+  assert.deepEqual([...installation.shownNotifications.keys()], [], 'nothing waits, so nothing says it does');
+  assert.equal(installation.notified.length, 3);
+});
+
+test('a request answered while its notification is being made has it withdrawn once made', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2026-12-19T12:00:00Z') });
+  const { installation, call } = setup();
+  installation.agent = () => undefined;
+  const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', title: 'Slow', prompt: 'Fix it', permissionMode: 'ask' }));
+  const session = installation.sessionMap.get(created.sessionId as string)!;
+  let release = (): void => undefined;
+  installation.notificationHold = new Promise((resolve) => { release = resolve; });
+  session.ask({ requestId: 'r1', callId: 'c1', title: 'npm test', toolKind: 'execute' });
+  await drained();
+  context.mock.timers.tick(60_000);
+  await drained();
+  assert.equal(installation.notified.length, 1);
+  assert.deepEqual(await session.answerPermission('r1', 'allow'), { ok: true, value: undefined });
+  await drained();
+  release();
+  await drained();
+  assert.deepEqual(installation.withdrawn, ['notification-1']);
+  assert.deepEqual([...installation.shownNotifications.keys()], []);
+});
+
+test('a request held since before Chat followed its session, as after the Host restarted, raises its notification once the chat is resumed, at once when it already waited a minute', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2026-12-19T12:00:00Z') });
+  const { installation, call } = setup();
+  installation.agent = () => undefined;
+  installation.store.seed('chats/held', { id: 'held', title: 'Held', runtimeId: 'claude', workerId: 'w1', project: null, model: null, agentDefinitionId: null, sessionId: null, agentSessionId: null, createdAt: 1, lastPromptAt: null, releasedAt: null });
+  const sessions = installation.context(translations).sessions as { create(options: unknown): Promise<{ ok: true; value: { id: string } }> };
+  const made = await sessions.create({ runtimeId: 'claude', workerId: 'w1', permissionMode: 'ask' });
+  installation.store.seed('chats/held', { ...(installation.store.peek('chats/held') as ChatRecord), sessionId: made.value.id });
+  const session = installation.sessionMap.get(made.value.id)!;
+  session.ask({ requestId: 'r1', callId: 'c1', title: 'rm -rf dist/*', toolKind: 'execute', askedAt: Date.now() - 90_000 });
+  assert.deepEqual(value(await call('resume-chat', { chatId: 'held' })), { sessionId: made.value.id });
+  await drained();
+  assert.deepEqual(installation.notified, [{ title: '“Held” waits for your approval', body: 'rm -rf dist/\\*', priority: 'normal', key: `permission:${session.id}` }], 'the body is Markdown, so the agent\'s words keep their marks');
+});
+
+test('a chat released while its agent holds a request raises nothing for it afterwards, and withdraws one raised; one Frontier would not release keeps it', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse('2026-12-19T12:00:00Z') });
+  const { installation, call } = setup();
+  installation.agent = () => undefined;
+  const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', title: 'Gone', prompt: 'Deploy it', permissionMode: 'ask' }));
+  const session = installation.sessionMap.get(created.sessionId as string)!;
+  session.ask({ requestId: 'r1', callId: 'c1', title: 'kubectl apply', toolKind: 'execute' });
+  await drained();
+  assert.deepEqual(value(await call('release-chat', { chatId: created.chatId })), { released: true });
+  context.mock.timers.tick(120_000);
+  await drained();
+  assert.deepEqual(installation.notified, []);
+
+  const held = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', title: 'Held', prompt: 'Deploy it again', permissionMode: 'ask' }));
+  const heldSession = installation.sessionMap.get(held.sessionId as string)!;
+  heldSession.ask({ requestId: 'r2', callId: 'c2', title: 'kubectl apply -f prod', toolKind: 'execute' });
+  await drained();
+  context.mock.timers.tick(60_000);
+  await drained();
+  assert.deepEqual([...installation.shownNotifications.keys()], ['notification-1']);
+  installation.releaseFailure = { ok: false, unavailable: true, message: 'The Host is busy.' };
+  assert.equal((await call('release-chat', { chatId: held.chatId }) as { message: string }).message, 'The Host is busy.');
+  await drained();
+  assert.equal(installation.shownNotifications.size, 1, 'the request still waits, so the person still hears of it');
+  installation.releaseFailure = null;
+  assert.deepEqual(value(await call('release-chat', { chatId: held.chatId })), { released: true });
+  await drained();
+  assert.deepEqual([...installation.shownNotifications.keys()], [], 'the request went with the agent');
+  context.mock.timers.tick(120_000);
+  await drained();
+  assert.equal(installation.shownNotifications.size, 0);
+});

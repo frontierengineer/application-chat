@@ -1,4 +1,4 @@
-import type { PromptContentPart, RuntimeModelSelection, SessionUsage } from '../../application';
+import type { PermissionMode, PromptContentPart, RuntimeModelSelection, SessionUsage } from '../../application';
 
 export const applicationId = 'github.com/frontierengineer/application-chat';
 
@@ -28,6 +28,9 @@ export interface ChatRecord {
   project?: ChatProject | null;
   model: RuntimeModelSelection | null;
   agentDefinitionId: string | null;
+  // How far the chat's agent acts without asking the person: every session of the chat starts in it, and a change of
+  // its session's is kept here. Absent for a chat started naming none, whose sessions start in Frontier's default.
+  permissionMode?: PermissionMode;
   sessionId: string | null;
   agentSessionId: string | null;
   createdAt: number;
@@ -61,6 +64,8 @@ export interface CreateChatInput {
   title?: string;
   model?: RuntimeModelSelection;
   agentDefinitionId?: string;
+  // One of the runtime's permissionModes; Frontier's default where absent.
+  permissionMode?: PermissionMode;
   // A new worktree of this project, its branch named from workName, or Frontier's own name without one.
   projectId?: string;
   workName?: string;
@@ -118,6 +123,21 @@ export function startsAfresh(prompt: ChatPrompt): boolean {
 
 export function chatKey(chatId: string): string {
   return `chats/${chatId}`;
+}
+
+// The permission mode the last chat a person started from the new chat's form started in, which the next one starts on.
+export const permissionModeKey = 'settings/permission-mode';
+
+// Every permission mode, in the order a person reads them: from asking the most to asking nothing.
+export const PERMISSION_MODES: readonly PermissionMode[] = ['ask', 'auto', 'allow'];
+
+export function isPermissionMode(value: unknown): value is PermissionMode {
+  return PERMISSION_MODES.includes(value as PermissionMode);
+}
+
+// The modes a runtime offers, in that order.
+export function offeredModes(offered: readonly PermissionMode[] | undefined): PermissionMode[] {
+  return PERMISSION_MODES.filter((mode) => offered?.includes(mode));
 }
 
 

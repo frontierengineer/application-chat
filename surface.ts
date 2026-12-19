@@ -1,5 +1,5 @@
 import type { SurfaceRegistration } from '../application';
-import { listChatChoices, listSessionChoices, newChat, openChat, promptChat, releaseChat, startChat } from './src/actions.ts';
+import { listChatChoices, listSessionChoices, newChat, openApproval, openChat, promptChat, releaseChat, startChat } from './src/actions.ts';
 import { mountChat } from './src/view/app.ts';
 import { mountFile } from './src/view/file.ts';
 
@@ -16,6 +16,7 @@ export const registration = {
     'open-chat': { run: (context, input) => openChat(context, input) },
     'prompt-chat': { run: (context, input) => promptChat(context, input) },
     'release-chat': { run: (context, input) => releaseChat(context, input) },
+    'open-approval': { run: (context) => openApproval(context) },
   },
   optionSources: {
     chats: { list: (context) => listChatChoices(context) },

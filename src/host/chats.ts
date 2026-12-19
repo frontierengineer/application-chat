@@ -1,6 +1,8 @@
 import type {
   Failure,
   MethodCallContext,
+  PermissionMode,
+  PermissionRequest,
   PromptContentPart,
   Result,
   RuntimeModelSelection,
@@ -16,6 +18,7 @@ import {
   type CreateChatOutput,
   type PromptChatOutput,
   chatKey,
+  isPermissionMode,
   keptUsage,
   latestUsage,
   newId,
@@ -55,6 +58,12 @@ export function readPrompt(value: unknown): ChatPrompt | null {
     if (!part || typeof part !== 'object' || !partTypes.has((part as { type?: string }).type ?? '')) return null;
   }
   return value as PromptContentPart[];
+}
+
+// A permission mode named, undefined for none, or null for what is no mode.
+function readPermissionMode(value: unknown): PermissionMode | undefined | null {
+  if (value === undefined || value === null || value === '') return undefined;
+  return isPermissionMode(value) ? value : null;
 }
 
 function readModel(value: unknown): RuntimeModelSelection | undefined | null {
@@ -116,6 +125,7 @@ function sessionOptions(chat: ChatRecord): SessionCreateOptions {
   }
   if (chat.agentDefinitionId) options.agentDefinitionId = chat.agentDefinitionId;
   if (chat.model) options.model = chat.model;
+  if (chat.permissionMode) options.permissionMode = chat.permissionMode;
   return options;
 }
 
@@ -167,10 +177,10 @@ async function startSession(context: MethodCallContext, chat: ChatRecord, revisi
   return failure(t(context, 'error.busy_chat'), true);
 }
 
-// The turns a chat's agent was sent, followed to their end, so the person hears of one that ends while no view
-// shows the chat: the agent then waits on them. started is the last turn the agent began, rulesTurn one that waits
-// with the rules for real time in it, which the agent holds only once it begins, and freshTurn one whose prompt starts
-// the conversation afresh, which it does only then too. usageKept settles once all the turns said of usage is written.
+// The turns a chat's agent was sent, followed to their end, and the requests it holds for the person, followed until
+// each is settled. started is the last turn the agent began, rulesTurn one that waits with the rules for real time in
+// it, which the agent holds only once it begins, and freshTurn one whose prompt starts the conversation afresh, which
+// it does only then too. usageKept settles once all the turns said of usage is written.
 interface FollowedTurns {
   started: string | null;
   // The turn that carries the rules for real time, and the last one that failed.
@@ -189,6 +199,7 @@ function followTurns(context: MethodCallContext, chatId: string, session: Sessio
   if (known) return known;
   const turns: FollowedTurns = { started: null, rulesTurn: null, failedTurn: null, freshTurn: null, usageKept: Promise.resolve(), unsubscribe() {} };
   followed.set(key, turns);
+  const permissions = followPermissions(context, chatId, session);
   const subscription = session.watchTurns((event) => {
     if (event.type === 'turn.started') {
       turns.started = event.turnId;
@@ -203,8 +214,102 @@ function followTurns(context: MethodCallContext, chatId: string, session: Sessio
     }
     if (event.usage !== null) keepUsage(context, chatId, session, turns, event.usage);
   });
-  turns.unsubscribe = () => subscription.unsubscribe();
+  turns.unsubscribe = () => {
+    subscription.unsubscribe();
+    permissions.unsubscribe();
+  };
   return turns;
+}
+
+// How long a request of a chat's agent waits unanswered before the person hears of it: a person watching the chat has
+// answered by then, and is not pinged.
+const APPROVAL_NOTICE_MS = 60_000;
+
+// The requests a chat's agent holds for the person, each followed from when it was asked: one still waiting a minute
+// on raises the chat's notification, which the next one of the session raised takes the place of, by its key. One
+// handed over as Chat begins to follow the session, as after the Host restarted, counts from when it was asked. The
+// request the notification tells of settled, it is withdrawn, or another that still waits a minute or more, the one
+// asked last, takes its place; so is it when Chat stops following the session, as its chat is released and its
+// requests go with its agent.
+function followPermissions(context: MethodCallContext, chatId: string, session: Session): { unsubscribe(): void } {
+  // Requests held less than a minute, and those held longer, in the order they reached a minute.
+  const waiting = new Map<string, ReturnType<typeof setTimeout>>();
+  const overdue = new Map<string, PermissionRequest>();
+  // The request the notification tells of, and the id Frontier gave it, null where it was not made.
+  let shown: { requestId: string; id: Promise<string | null> } | null = null;
+  const raise = (request: PermissionRequest): void => {
+    overdue.set(request.requestId, request);
+    shown = { requestId: request.requestId, id: notifyApproval(context, chatId, session.id, request) };
+  };
+  const withdraw = (): void => {
+    const id = shown?.id;
+    shown = null;
+    void id?.then((made) => (made === null ? undefined : withdrawApproval(context, chatId, made)));
+  };
+  const subscription = session.watchPermissions((event) => {
+    if (event.type === 'permission.settled') {
+      clearTimeout(waiting.get(event.requestId));
+      waiting.delete(event.requestId);
+      overdue.delete(event.requestId);
+      if (shown?.requestId !== event.requestId) return;
+      const next = [...overdue.values()].at(-1);
+      if (next) raise(next);
+      else withdraw();
+      return;
+    }
+    const { request } = event;
+    if (waiting.has(request.requestId) || overdue.has(request.requestId)) return;
+    const wait = request.askedAt + APPROVAL_NOTICE_MS - Date.now();
+    if (wait <= 0) {
+      raise(request);
+      return;
+    }
+    waiting.set(request.requestId, setTimeout(() => {
+      waiting.delete(request.requestId);
+      raise(request);
+    }, wait));
+  });
+  return {
+    unsubscribe() {
+      subscription.unsubscribe();
+      for (const timer of waiting.values()) clearTimeout(timer);
+      waiting.clear();
+      overdue.clear();
+      withdraw();
+    },
+  };
+}
+
+// The person hears that the chat waits on them, as Frontier's spec has an Application whose agent stops for a person's
+// answer do: titled by the chat, its body the agent's own words for what it asks to do. Answers the notification's id,
+// or null where none was made, as for a chat removed meanwhile, or on another session.
+async function notifyApproval(context: MethodCallContext, chatId: string, sessionId: string, request: PermissionRequest): Promise<string | null> {
+  const loaded = await loadChat(context, chatId);
+  if ('ok' in loaded || loaded.chat.sessionId !== sessionId) return null;
+  const raised = await context.notifications.create({
+    title: t(context, 'notification.approval', { title: loaded.chat.title }),
+    body: markdownText(request.title),
+    priority: 'normal',
+    key: `permission:${sessionId}`,
+  });
+  if (raised.ok) return raised.value.id;
+  void context.logger.warn('A chat waiting for approval was not notified', { chatId, reason: raised.message });
+  return null;
+}
+
+// Nothing waits on the person any more. One the person dismissed already answers done.
+async function withdrawApproval(context: MethodCallContext, chatId: string, id: string): Promise<void> {
+  const withdrawn = await context.notifications.delete(id);
+  if (!withdrawn.ok) void context.logger.warn('A notification of a chat waiting for approval was not withdrawn', { chatId, notificationId: id, reason: withdrawn.message });
+}
+
+// Text as Markdown shows it, word for word: a notification's body is Markdown, and an agent's words for a command may
+// hold its marks.
+function markdownText(text: string): string {
+  return text
+    .replace(/[\\`*_[\]<>~|]/g, (mark) => `\\${mark}`)
+    .replace(/^(\s*)([#+-])/, '$1\\$2')
+    .replace(/^(\s*\d+)([.)])/, '$1\\$2');
 }
 
 function unfollow(chatId: string, sessionId: string | null): void {
@@ -294,6 +399,8 @@ export async function createChat(context: MethodCallContext, input: Record<strin
   if (agentDefinitionId === null) return bad(context, 'agentDefinitionId', 'error.id_text');
   const model = readModel(input.model);
   if (model === null) return bad(context, 'model', 'error.model_shape');
+  const permissionMode = readPermissionMode(input.permissionMode);
+  if (permissionMode === null) return bad(context, 'permissionMode', 'error.permission_mode');
   const projectId = optionalString(input, 'projectId');
   if (projectId === null) return bad(context, 'projectId', 'error.id_text');
   const workspaceId = optionalString(input, 'workspaceId');
@@ -310,6 +417,9 @@ export async function createChat(context: MethodCallContext, input: Record<strin
 
   const runtime = await context.runtimes.get(runtimeId);
   if (!runtime.ok) return runtime.unavailable ? runtime : failure(t(context, 'error.no_such_runtime', { runtimeId }), false, 'runtimeId');
+  if (permissionMode !== undefined && !runtime.value.permissionModes.includes(permissionMode)) {
+    return failure(t(context, 'error.permission_mode_not_offered', { runtime: runtime.value.title, mode: t(context, `permission.${permissionMode}`) }), false, 'permissionMode');
+  }
 
   const project = await projectOf(context, workerId, projectId, workspaceId, workName);
   if (project !== null && 'ok' in project) return project;
@@ -322,6 +432,7 @@ export async function createChat(context: MethodCallContext, input: Record<strin
     project,
     model: model ?? null,
     agentDefinitionId: agentDefinitionId ?? null,
+    ...(permissionMode !== undefined ? { permissionMode } : {}),
     sessionId: null,
     agentSessionId: null,
     createdAt: Date.now(),
@@ -436,6 +547,7 @@ async function restart(context: MethodCallContext, chatId: string, prompt: ChatP
   const live = await sessionOf(context, loaded.chat);
   const started = live && live.ok ? { chat: loaded.chat, session: live.value } : await startSession(context, loaded.chat, loaded.revision);
   if ('ok' in started) return startFailed(context, chatId, started);
+  followTurns(context, chatId, started.session);
   if (prompt === null) {
     const done = await update(context, chatId, (current) => ({ ...current, starting: null }));
     if (!done.ok) return done;
@@ -451,7 +563,11 @@ export async function resumeChat(context: MethodCallContext, input: Record<strin
   if ('ok' in loaded) return loaded;
   const live = await sessionOf(context, loaded.chat);
   if (live && !live.ok) return live;
-  if (live && live.ok) return { sessionId: live.value.id };
+  if (live && live.ok) {
+    // A chat opened again, as after the Host restarted, is followed again, so a request its agent holds is heard of.
+    followTurns(context, loaded.chat.id, live.value);
+    return { sessionId: live.value.id };
+  }
   if (stillStarting(loaded.chat)) return failure(t(context, 'error.starting'), true);
   const started = restart(context, loaded.chat.id, null, false);
   if (!wantsWait(input)) {
@@ -468,20 +584,30 @@ export async function releaseChat(context: MethodCallContext, input: Record<stri
   if ('ok' in loaded) return loaded;
   const chat = loaded.chat;
   let agentSessionId = chat.agentSessionId;
+  // The mode its session ran in, changed from Chat or elsewhere, is the one the chat resumes in.
+  let permissionMode = chat.permissionMode;
   unfollow(chat.id, chat.sessionId);
   if (chat.sessionId !== null) {
     const live = await sessionOf(context, chat);
-    if (live && live.ok) agentSessionId = agentSessionOf(live.value, agentSessionId);
+    if (live && live.ok) {
+      agentSessionId = agentSessionOf(live.value, agentSessionId);
+      if (live.value.permissionMode() !== (chat.permissionMode ?? 'allow')) permissionMode = live.value.permissionMode();
+    }
     if (live && !live.ok) return live;
     if (live && live.ok) {
       const released = await context.sessions.release(chat.sessionId);
-      if (!released.ok) return released;
+      if (!released.ok) {
+        // The chat stays on its session, so it is followed again, and a request its agent still holds is heard of.
+        followTurns(context, chat.id, live.value);
+        return released;
+      }
     }
   }
   const updated = await update(context, chat.id, (current) => ({
     ...current,
     sessionId: null,
     agentSessionId,
+    ...(permissionMode !== undefined ? { permissionMode } : {}),
     releasedAt: current.releasedAt ?? Date.now(),
     starting: null,
   }));

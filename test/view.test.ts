@@ -20,7 +20,7 @@ type Page = {
   getByRole(role: string, options?: Record<string, unknown>): Locator;
   getByText(text: string | RegExp, options?: Record<string, unknown>): Locator;
   getByLabel(text: string | RegExp, options?: Record<string, unknown>): Locator;
-  locator(selector: string, options?: { hasText?: string }): Locator;
+  locator(selector: string, options?: { hasText?: string; has?: Locator }): Locator;
   keyboard: { press(key: string): Promise<void>; type(text: string): Promise<void> };
   screenshot(options: { path: string; fullPage?: boolean }): Promise<unknown>;
   setViewportSize(size: { width: number; height: number }): Promise<void>;
@@ -170,8 +170,8 @@ async function eventually(check: () => Promise<boolean>, what: string, attempts 
 test('a first chat starts from one prompt, streams its turn, queues, cancels, switches mode and model, attaches, releases and resumes', {}, async () => {
   const page = await open('deck');
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
-  await eventually(async () => (await pickersOf(page)).length === 4, 'the pickers');
-  assert.deepEqual(await pickersOf(page), ['Worker: Laptop', 'Project: No project', 'Runtime: Claude Code · ready', "Model: Agent's default"], 'where it runs and which agent show under the prompt, the worker first, with nothing to open');
+  await eventually(async () => (await pickersOf(page)).length === 5, 'the pickers');
+  assert.deepEqual(await pickersOf(page), ['Worker: Laptop', 'Project: No project', 'Runtime: Claude Code · ready', "Model: Agent's default", 'Permissions: Allow everything'], 'where it runs, which agent and how far it acts without asking show under the prompt, the worker first, with nothing to open');
   assert.equal(await page.locator('.readiness').textContent(), 'ReadyClaude Code is ready on Laptop.', 'the runtime is known to be ready before the prompt is sent');
   await shot(page, 'deck-new-chat');
 
@@ -271,10 +271,11 @@ test('a first chat starts from one prompt, streams its turn, queues, cancels, sw
 test('the new chat form shows where it runs and which agent under the prompt, the worker first; an offline worker cannot be chosen; a runtime not ready says why and where it is ready, and moves there', {}, async () => {
   const page = await open('deck', undefined, "window.installation.workers.push({ id: 'w3', title: 'Travel laptop', connected: false })");
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
-  await eventually(async () => (await pickersOf(page)).length === 4, 'the pickers');
+  await eventually(async () => (await pickersOf(page)).length === 5, 'the pickers');
   assert.deepEqual(await optionsOf(page, 'worker'), ['Laptop', 'Build server', 'Travel laptop (offline) (disabled)'], 'an offline worker is shown, and cannot be chosen');
-  const tops = await page.locator('.new-chat .pickers > .field').evaluateAll((fields) => fields.map((field) => Math.round(field.getBoundingClientRect().top)));
-  assert.equal(new Set(tops).size, 1, `the four pickers sit on one line: ${tops.join(', ')}`);
+  const places = await page.locator('.new-chat .pickers > .field').evaluateAll((fields) => fields.map((field) => { const box = field.getBoundingClientRect(); return { top: Math.round(box.top), left: Math.round(box.left), width: Math.round(box.width) }; }));
+  assert.equal(new Set(places.slice(0, 4).map((place) => place.top)).size, 1, `where it runs and which agent sit on one line: ${JSON.stringify(places)}`);
+  assert.ok(places[4]!.top > places[0]!.top && places[4]!.left === places[0]!.left && places[4]!.width < places[0]!.width * 1.1, `Permissions starts the next line, under the worker, a picker's width rather than across the line: ${JSON.stringify(places)}`);
   await page.getByLabel('Worker', { exact: true }).selectOption('w2');
   await page.getByLabel('Runtime', { exact: true }).selectOption('github.com/frontierengineer/application-opencode');
   await page.getByText('OpenCode is not ready on Build server: OpenCode is not installed on this worker yet. It is installed automatically. OpenCode is ready on Laptop.').waitFor();
@@ -303,7 +304,7 @@ test('the new chat form starts a chat in a new worktree of a project of the work
   assert.equal(await page.getByText("Names the new worktree's branch, as fix-login.").isVisible(), true, 'the work name says it names the branch');
   assert.equal(await page.locator('.setup').textContent(), "The project's setup runs as the new worktree is made: npm ci");
   await page.getByLabel('Work name', { exact: true }).fill('Fix login');
-  assert.deepEqual(await pickersOf(page), ['Worker: Laptop', 'Project: frontier', 'Work in: A new branch from main', 'Work name: Fix login', 'Runtime: OpenCode · ready', "Model: Agent's default"]);
+  assert.deepEqual(await pickersOf(page), ['Worker: Laptop', 'Project: frontier', 'Work in: A new branch from main', 'Work name: Fix login', 'Runtime: OpenCode · ready', "Model: Agent's default", 'Permissions: Allow everything']);
   await said(page, 'a project to work in');
   await shot(page, 'deck-new-chat-project');
   await page.getByLabel('Prompt', { exact: true }).fill('Start on the login fix');
@@ -355,10 +356,129 @@ test('a new chat starts as the Surface last started one: its worker, runtime, mo
   assert.deepEqual(await page.evaluate("window.surfacePreferences.get('defaults')"), { runtimeId: 'github.com/frontierengineer/application-claude-code', workerId: 'w1', model: { modelId: 'opus', settings: { effort: 'high' } }, projectId: 'frontier', workIn: 'checkout' });
   await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).click();
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
-  await eventually(async () => (await pickersOf(page)).length === 6, 'the pickers of the chat started last');
-  assert.deepEqual(await pickersOf(page), ['Worker: Laptop', 'Project: frontier', 'Work in: Its own checkout', 'Runtime: Claude Code · ready', 'Model: Opus 5.5', 'Effort: High'], 'the next new chat starts where the last one did');
+  await eventually(async () => (await pickersOf(page)).length === 7, 'the pickers of the chat started last');
+  assert.deepEqual(await pickersOf(page), ['Worker: Laptop', 'Project: frontier', 'Work in: Its own checkout', 'Runtime: Claude Code · ready', 'Model: Opus 5.5', 'Effort: High', 'Permissions: Allow everything'], 'the next new chat starts where the last one did');
   await said(page, 'a new chat as the last started');
   await shot(page, 'deck-new-chat-remembered');
+  await page.close();
+});
+
+test('the new chat form offers the runtime\'s permission modes after the model, starting on the one the last chat started in, else Allow everything, and keeps the one a chat starts in', {}, async () => {
+  const page = await open('deck');
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  await eventually(async () => (await pickersOf(page)).length === 5, 'the pickers');
+  const permissions = page.getByLabel('Permissions', { exact: true });
+  const hint = page.locator('.new-chat .pickers > .field', { has: page.locator('select[name="permissionMode"]') }).locator('small');
+  assert.deepEqual(await optionsOf(page, 'permissionMode'), ['Ask for approval', 'Auto', 'Allow everything'], 'the modes Claude Code offers');
+  assert.deepEqual([await permissions.inputValue(), await hint.textContent()], ['allow', 'Acts without asking you.'], 'with no chat started yet, the agent acts without asking');
+  await permissions.selectOption('ask');
+  assert.equal(await hint.textContent(), 'Asks before every edit and command.', 'what the mode chosen means is said under it');
+  await page.getByLabel('Runtime', { exact: true }).selectOption('github.com/frontierengineer/application-opencode');
+  assert.deepEqual(await optionsOf(page, 'permissionMode'), ['Ask for approval', 'Allow everything'], 'OpenCode ties no mode of its agent to Auto');
+  assert.equal(await permissions.inputValue(), 'ask', 'a choice the runtime offers too stays');
+  await page.getByLabel('Runtime', { exact: true }).selectOption('github.com/frontierengineer/application-claude-code');
+  await said(page, 'the permission modes');
+  await shot(page, 'deck-new-chat-permissions');
+  await startChat(page, 'Fix the flaky login test');
+  const calls = await page.evaluate<{ method: string; input: Record<string, unknown> }[]>('window.installation.calls');
+  assert.equal(calls.find((call) => call.method === 'create-chat')?.input.permissionMode, 'ask');
+  assert.equal(await page.evaluate("window.installation.store.peek('settings/permission-mode')"), 'ask', 'the mode the chat started in is kept for the next');
+  assert.equal(await page.evaluate("window.installation.sessionMap.get('session-1').permissionMode()"), 'ask');
+  await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).click();
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  await eventually(async () => (await pickersOf(page)).includes('Permissions: Ask for approval'), 'the next new chat to start on the mode the last one started in');
+  await page.close();
+});
+
+test('a mode kept that the runtime chosen does not offer gives way to Allow everything, and comes back with a runtime that offers it', {}, async () => {
+  const page = await open('deck', undefined, "window.installation.store.seed('settings/permission-mode', 'auto')");
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  await eventually(async () => (await pickersOf(page)).includes('Permissions: Auto'), 'the mode the last chat started in');
+  assert.equal(await page.locator('.new-chat .pickers small', { hasText: 'The agent decides what is safe, and asks you about the rest.' }).count(), 1);
+  await page.getByLabel('Runtime', { exact: true }).selectOption('github.com/frontierengineer/application-opencode');
+  assert.equal(await page.getByLabel('Permissions', { exact: true }).inputValue(), 'allow');
+  await page.getByLabel('Runtime', { exact: true }).selectOption('github.com/frontierengineer/application-claude-code');
+  assert.equal(await page.getByLabel('Permissions', { exact: true }).inputValue(), 'auto');
+  await page.close();
+});
+
+test('an agent asking for approval: the composer\'s Permissions select sets how far it acts, each request is drawn in the transcript and answered there, the badge counts the chats that wait, and the list marks them', {}, async () => {
+  const page = await open('deck');
+  await startChat(page, 'Fix the flaky login test');
+  await eventually(async () => (await page.getByLabel('Mode', { exact: true }).count()) === 1, 'the modes');
+  const permissions = page.getByLabel('Permissions', { exact: true });
+  assert.deepEqual([await permissions.locator('option').allTextContents(), await permissions.inputValue()], [['Ask for approval', 'Auto', 'Allow everything'], 'allow']);
+  assert.deepEqual([await permissions.getAttribute('data-size'), await permissions.getAttribute('data-variant')], ['small', 'ghost'], "the Design System's small ghost select, as the mode's");
+  assert.equal(await page.evaluate<boolean>("(() => { const [permissions, mode] = ['Permissions', 'Mode'].map((name) => document.querySelector(`.composer select[aria-label=\"${name}\"]`)); return Boolean(permissions && mode && permissions.compareDocumentPosition(mode) & Node.DOCUMENT_POSITION_FOLLOWING); })()"), true, 'the Permissions select sits left of the mode select');
+  await permissions.selectOption('ask');
+  await eventually(async () => JSON.stringify(await page.evaluate("window.installation.sessionMap.get('session-1').permissionModeCalls")) === '["ask"]', 'the session to be set to ask');
+  await eventually(async () => (await page.evaluate<string>("(async () => (await window.installation.store.getJson((await window.installation.store.list('chats/')).value[0])).value.permissionMode)()")) === 'ask', 'the chat to keep the mode for a session it resumes on');
+  assert.equal(await permissions.inputValue(), 'ask');
+
+  await page.getByLabel('Prompt', { exact: true }).fill('Run the suite');
+  await page.getByLabel('Prompt', { exact: true }).press('Enter');
+  await page.getByRole('button', { name: 'Stop', exact: true }).waitFor();
+  await page.evaluate("(() => { const session = window.installation.sessionMap.get('session-1'); session.emit({ type: 'tool_call', callId: 'call-test', name: 'Bash', input: { command: 'npm test' }, partial: false, toolKind: 'execute', status: 'pending', locations: [], content: [], timestamp: window.installation.now() }); session.ask({ requestId: 'r1', callId: 'call-test', title: 'npm test', toolKind: 'execute' }); })()");
+  const drawn = () => page.evaluate<unknown[]>("document.querySelector('frontier-transcript').permissions");
+  const options = [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'always', name: 'Always allow', kind: 'allow_always' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }];
+  await eventually(async () => JSON.stringify(await drawn()) === JSON.stringify([{ requestId: 'r1', callId: 'call-test', title: 'npm test', toolKind: 'execute', options }]), 'the request in the transcript');
+  const row = page.locator('frontier-transcript [data-part="permission"]');
+  await row.waitFor();
+  assert.deepEqual([await row.getAttribute('aria-label'), await row.locator('[data-part="permission-title"]').textContent(), await row.getByRole('button').allTextContents()], ['Run this command?', 'npm test', ['Allow', 'Always allow', 'Reject']], 'the request drawn in Chat\'s words, the agent\'s options as its buttons');
+  await eventually(async () => (await page.locator('frontier-transcript [data-part="working"]').textContent()) === 'Waiting for your approval…', 'the working line to say the agent waits for approval');
+  const badge = () => page.evaluate<{ badgeId: string; text?: string; variant?: string | null } | undefined>('window.badgeUpdates.at(-1)');
+  await eventually(async () => JSON.stringify(await badge()) === JSON.stringify({ badgeId: 'approvals', text: '1', variant: 'warning' }), 'the badge to count the chat that waits');
+  await eventually(async () => (await page.locator('.list-pane [data-state="approval"]').count()) === 1, 'the list to mark the chat that waits');
+  assert.equal(await page.locator('.list-pane [data-state="approval"]').textContent(), 'Waits for approval');
+  await said(page, 'a request waits');
+  await shot(page, 'deck-approval');
+
+  // An answer a Surface sends of its own, as one whose row was drawn before another Surface answered.
+  const press = (requestId: string, optionId: string) => page.evaluate(`document.querySelector('frontier-transcript').dispatchEvent(new CustomEvent('frontier-permission', { detail: { requestId: ${JSON.stringify(requestId)}, optionId: ${JSON.stringify(optionId)} }, bubbles: true }))`);
+  await row.getByRole('button', { name: 'Allow', exact: true }).click();
+  await eventually(async () => JSON.stringify(await page.evaluate("window.installation.sessionMap.get('session-1').answers")) === JSON.stringify([{ requestId: 'r1', optionId: 'allow' }]), 'the request to be answered');
+  await eventually(async () => (await drawn()).length === 0 && (await row.count()) === 0, 'the answered request to leave the transcript');
+  await eventually(async () => JSON.stringify(await badge()) === JSON.stringify({ badgeId: 'approvals', text: '', variant: null }), 'the badge to empty');
+  await eventually(async () => (await page.locator('.list-pane [data-state="approval"]').count()) === 0, 'the list to stop marking it');
+
+  // Answered on another Surface first: said lightly, as the request has left already.
+  await press('r1', 'allow');
+  assert.deepEqual(await toasted(page), { text: 'The request was not answered. It was already answered, here or on another surface.', tone: 'danger' });
+
+  // A press the platform could not deliver leaves the request's buttons to be pressed again.
+  await page.evaluate("(() => { const session = window.installation.sessionMap.get('session-1'); session.ask({ requestId: 'r2', callId: 'call-test', title: 'npm test -- --update', toolKind: 'execute' }); })()");
+  await eventually(async () => (await drawn()).length === 1, 'the second request');
+  await page.evaluate("window.kept = document.querySelector('frontier-transcript').permissions; window.installation.sessionMap.get('session-1').answerFailure = { ok: false, unavailable: true, message: 'Laptop cannot be reached.' }");
+  await row.getByRole('button', { name: 'Reject', exact: true }).click();
+  assert.deepEqual(await toasted(page), { text: 'The request was not answered. Laptop cannot be reached.', tone: 'danger' });
+  assert.equal(await page.evaluate<boolean>("document.querySelector('frontier-transcript').permissions !== window.kept && document.querySelector('frontier-transcript').permissions.length === 1"), true, 'the requests are set again, so their buttons can be pressed again');
+  await eventually(async () => !(await row.getByRole('button', { name: 'Reject', exact: true }).isDisabled()), 'the buttons to be taken up again');
+
+  // A mode the agent did not take gives way to the one it runs in.
+  await page.evaluate("window.installation.sessionMap.get('session-1').permissionModeFailure = { ok: false, retriable: true, message: 'the worker did not answer' }");
+  await permissions.selectOption('auto');
+  assert.deepEqual(await toasted(page), { text: 'The permissions were not changed. The worker did not answer. Try again.', tone: 'danger' });
+  await eventually(async () => (await permissions.inputValue()) === 'ask', 'the mode in use to show');
+  await page.close();
+});
+
+test('real-time talk takes no spoken answer to a request: what is said while the agent waits is not sent, and talk carries on once the request is answered on screen', {}, async () => {
+  const page = await open('deck');
+  await startChat(page, 'Fix the flaky login test');
+  await page.getByRole('button', { name: 'Talk in real time' }).click();
+  await page.locator('.realtime-status').getByText('Listening').waitFor();
+  await speak(page, 'u1', 'Run the suite.');
+  await eventually(async () => (await promptsSent(page, 'session-1')).length === 2, 'what was said to be sent');
+  await page.evaluate("window.installation.sessionMap.get('session-1').ask({ requestId: 'r1', callId: 'call-x', title: 'npm test', toolKind: 'execute' })");
+  await page.locator('.realtime-status').getByText('Answer the request on screen').waitFor();
+  await speak(page, 'u2', 'Yes, go ahead.');
+  await page.locator('.realtime-status').getByText("What you said was not sent: answer the agent's request on screen.").waitFor();
+  assert.equal((await promptsSent(page, 'session-1')).length, 2, 'a spoken yes is no answer, and no prompt');
+  assert.deepEqual(await page.evaluate("window.installation.sessionMap.get('session-1').canceled"), [], 'nor does it cancel the turn that waits');
+  assert.equal(await page.evaluate("window.installation.sessionMap.get('session-1').held.length"), 1, 'the request still waits');
+  await page.locator('frontier-transcript [data-part="permission"]').getByRole('button', { name: 'Allow', exact: true }).click();
+  await eventually(async () => (await page.evaluate<number>("window.installation.sessionMap.get('session-1').held.length")) === 0, 'the request to be answered on screen');
+  await page.locator('.realtime-status').getByText('The agent is answering').waitFor();
   await page.close();
 });
 

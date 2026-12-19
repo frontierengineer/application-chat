@@ -2,8 +2,9 @@ import type { Failure, LiveTranscription, LiveTranscriptionEvent, Result, Speech
 import { Speakable } from './speakable.ts';
 
 // Where a real-time chat is: off; opening the microphone; listening for the person; hearing them speak; waiting
-// for the agent's reply; speaking it; or stopped by a failure it says.
-export type RealtimePhase = 'off' | 'starting' | 'listening' | 'hearing' | 'waiting' | 'speaking' | 'failed';
+// for the agent's reply; speaking it; waiting while the agent waits for the person's approval, given on screen; or
+// stopped by a failure it says.
+export type RealtimePhase = 'off' | 'starting' | 'listening' | 'hearing' | 'waiting' | 'speaking' | 'approval' | 'failed';
 
 export interface RealtimeState {
   readonly phase: RealtimePhase;
@@ -38,6 +39,10 @@ export const QUIET_MS = 700;
 // is spoken as it streams. Speaking over the reply pauses it at once, as the platform does, and once the person's
 // words settle the agent's turn is cancelled and they are sent: what was left of the reply is never spoken.
 //
+// While the agent waits for the person's approval, nothing they say is sent: a spoken yes to a command they have not seen
+// is no choice, and words sent then would cancel the turn, and the request with it. The request is answered on
+// screen, and talk carries on once it is.
+//
 // Several surfaces may talk in one chat. Each hears the same words, wherever the person said them; the surface they were
 // heard at sends them, and speaks the reply to them even if the person has walked on.
 export class Realtime {
@@ -57,6 +62,8 @@ export class Realtime {
   // Who speaks the next reply: the surface that sent what it answers, or, of one nobody said aloud, the one the person
   // was last heard at.
   private replyIs: 'mine' | 'elsewhere' | 'unsaid' = 'unsaid';
+  // Whether the agent waits for the person's approval.
+  private waitingApproval = false;
 
   private readonly host: RealtimeHost;
   private readonly settleMs: number;
@@ -97,7 +104,23 @@ export class Realtime {
       return;
     }
     this.live = live.value;
-    this.set('listening');
+    this.set(this.waitingApproval ? 'approval' : 'listening');
+  }
+
+  // The agent waits for the person's approval, or no longer does.
+  approval(waiting: boolean): void {
+    if (waiting === this.waitingApproval) return;
+    this.waitingApproval = waiting;
+    if (!this.on) return;
+    // Words heard but not sent yet are not sent now either.
+    if (waiting) {
+      clearTimeout(this.settleTimer);
+      if (!this.speaking) this.settleSoon();
+      return;
+    }
+    if (this.phase === 'hearing') return;
+    this.problem = null;
+    this.set(this.turnBusy() || this.turn?.playing === true ? this.phaseOfTurn() : 'listening');
   }
 
   stop(): void {
@@ -126,7 +149,7 @@ export class Realtime {
       this.replyIs = 'unsaid';
       this.turn = speaks ? new SpokenTurn(this.host, this.quietMs, (event) => this.uttered(event)) : null;
       this.replyExpected = false;
-      if (!this.speaking) this.set(speaks ? 'waiting' : 'listening');
+      if (!this.speaking) this.set(this.waitingApproval ? 'approval' : speaks ? 'waiting' : 'listening');
     } else if (event.type === 'text' && this.turn !== null) {
       this.turn.text(event.id, event.delta, event.partial ? null : event.text);
     } else if (event.type === 'done' && this.turn !== null) {
@@ -180,6 +203,13 @@ export class Realtime {
 
   private settleSoon(): void {
     clearTimeout(this.settleTimer);
+    if (this.waitingApproval) {
+      if (this.committed !== '') this.problem = this.host.t('realtime.not_sent_approval');
+      this.committed = '';
+      this.partial = '';
+      this.set('approval');
+      return;
+    }
     if (this.committed === '') {
       this.set(this.turnBusy() || this.turn?.playing === true ? this.phaseOfTurn() : 'listening');
       return;
@@ -189,6 +219,7 @@ export class Realtime {
   }
 
   private async sendHeard(): Promise<void> {
+    if (this.waitingApproval) return this.settleSoon();
     const text = this.committed;
     if (text === '' || !this.on) return;
     this.committed = '';
@@ -213,7 +244,7 @@ export class Realtime {
   private uttered(event: UtteranceEvent): void {
     if (event.kind === 'started') {
       this.problem = null;
-      if (this.phase !== 'hearing') this.set('speaking');
+      if (this.phase !== 'hearing' && this.phase !== 'approval') this.set('speaking');
     } else if (event.kind === 'ended') {
       if (event.reason === 'failed') this.speechProblem(event.failure);
       const turnOver = this.turn === null || this.turn.ended;

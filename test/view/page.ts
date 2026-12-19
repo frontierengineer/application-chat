@@ -19,6 +19,7 @@ const models: AvailableModel[] = [
 ];
 installation.workers.push({ id: 'w1', title: 'Laptop', connected: true }, { id: 'w2', title: 'Build server', connected: true });
 installation.addRuntime('github.com/frontierengineer/application-claude-code', 'Claude Code', ['w1', 'w2'], models);
+installation.runtimes[0]!.permissionModes = ['ask', 'auto', 'allow'];
 installation.addRuntime('github.com/frontierengineer/application-opencode', 'OpenCode', ['w1']);
 installation.runtimes[1]!.reports.w2 = { ready: false, reason: 'OpenCode is not installed on this worker yet. It is installed automatically.', models: [] };
 // On the Laptop, a project with its own checkout, a worktree another session works in and one gone from the disk, and a
@@ -73,6 +74,8 @@ const preferences = new Map<string, unknown>();
 const clipboard: string[] = [];
 const toasts: ToastInput[] = [];
 const modalAnswers: unknown[] = [];
+// Every update of a badge, as the Surface's badge dock was told it.
+const badgeUpdates: { badgeId: string; text?: string; variant?: string | null }[] = [];
 // The Shell's Deck, as a panel of Chat sees it: the Chats panel placed beside a Target, single or multi, that
 // holds what is opened. `open` brings forward the tab opened on the key or adds one, or in a single Target hands
 // the panel there the key, the values and the title; each instance keeps its key and its title; setValues merges
@@ -217,7 +220,7 @@ function surfaceContext(type: SurfaceType, self: Instance): SurfaceContext & { l
       subscribe: () => ({ unsubscribe() {} }),
     },
     instance: { panelId, instanceId: self.instanceId, values: () => ({ ...self.values }), onValuesChanged: (handler: (values: Values) => void) => { self.heard.push(handler); return { unsubscribe() {} }; } },
-    badges: { update: async () => ok },
+    badges: { update: async (badgeId: string, update: { text?: string; variant?: string | null }) => { badgeUpdates.push({ badgeId, ...update }); return ok; } },
     modals: {
       open: async () => ok,
       close: async () => ok,
@@ -238,6 +241,7 @@ Object.assign(window, {
   clipboard,
   toasts,
   modalAnswers,
+  badgeUpdates,
   deck,
   speech,
   // A person setting the fields of the Chat panel in front, in its Deck.

@@ -1,4 +1,4 @@
-import type { ActionContext, Failure, OpenRequest, OptionSourceContext, SelectChoice, Unavailable } from '../../application';
+import type { ActionContext, Failure, OpenRequest, OptionSourceContext, SelectChoice, Session, Subscription, Unavailable } from '../../application';
 import { openInChat, requestFor, requestForNew } from './link.ts';
 import { type ChatRecord, type CreateChatOutput, applicationId, chatKey, projectLabel } from './shared.ts';
 import { failure, text } from './text.ts';
@@ -63,7 +63,51 @@ export async function releaseChat(context: ActionContext, input: Record<string, 
   if (!released.ok) return released;
 }
 
-export async function listChatChoices(context: OptionSourceContext): Promise<readonly SelectChoice[] | Failure | Unavailable> {
+// How long a session has to hand over the requests its agent holds, for the one that waited longest to be told.
+const HANDOVER_MILLISECONDS = 2000;
+
+// Opens the chat whose agent has waited longest for the person's approval, as the approvals badge does when pressed.
+// Each session that holds a request hands over its oldest first; one that hands over nothing in time counts after the
+// rest, the least recently prompted first.
+export async function openApproval(context: ActionContext): Promise<void | Failure | Unavailable> {
+  const chats = await recordedChats(context);
+  if (!Array.isArray(chats)) return chats;
+  const waiting: { chat: ChatRecord; session: Session }[] = [];
+  for (const chat of chats) {
+    if (chat.sessionId === null) continue;
+    const session = await context.sessions.get(chat.sessionId);
+    if (session.ok && session.value.pendingPermissions() > 0) waiting.push({ chat, session: session.value });
+  }
+  if (waiting.length === 0) return failure(text(context, 'action.no_approval'), false);
+  const asked = await Promise.all(waiting.map(({ session }) => oldestAsked(session)));
+  const [longest] = waiting
+    .map((entry, index) => ({ ...entry, askedAt: asked[index] ?? Infinity }))
+    .sort((one, other) => one.askedAt - other.askedAt || (one.chat.lastPromptAt ?? one.chat.createdAt) - (other.chat.lastPromptAt ?? other.chat.createdAt));
+  return open(context, requestFor(longest!.chat.id, longest!.chat.title, longest!.session.id));
+}
+
+// When the oldest request a session holds was asked; Infinity where it hands over none in time.
+function oldestAsked(session: Session): Promise<number> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let subscription: Subscription | null = null;
+    const finish = (askedAt: number): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      subscription?.unsubscribe();
+      resolve(askedAt);
+    };
+    const timer = setTimeout(() => finish(Infinity), HANDOVER_MILLISECONDS);
+    subscription = session.watchPermissions((event) => {
+      if (event.type === 'permission.asked') finish(event.request.askedAt);
+    });
+    if (settled) subscription.unsubscribe();
+  });
+}
+
+// Every chat Chat has recorded.
+async function recordedChats(context: OptionSourceContext | ActionContext): Promise<ChatRecord[] | Failure | Unavailable> {
   const keys = await context.store.list('chats/');
   if (!keys.ok) return keys;
   const chats: ChatRecord[] = [];
@@ -72,6 +116,12 @@ export async function listChatChoices(context: OptionSourceContext): Promise<rea
     if (!chat.ok) return chat;
     if (chat.value) chats.push(chat.value);
   }
+  return chats;
+}
+
+export async function listChatChoices(context: OptionSourceContext): Promise<readonly SelectChoice[] | Failure | Unavailable> {
+  const chats = await recordedChats(context);
+  if (!Array.isArray(chats)) return chats;
   return chats
     .sort((a, b) => (b.lastPromptAt ?? b.createdAt) - (a.lastPromptAt ?? a.createdAt))
     .map((chat) => ({ value: chat.id, label: chat.title, description: chat.releasedAt ? text(context, 'state.released') : projectLabel(chat.project) ?? text(context, 'conversation.no_project') }));

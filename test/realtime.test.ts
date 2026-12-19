@@ -344,3 +344,29 @@ test('words that could not be sent leave the next reply to the surface the perso
   await tick(5);
   assert.equal(fakes.utterances.length, 0);
 });
+
+test('while the agent waits for the person\'s approval, nothing they say is sent or cancels its turn: the request is answered on screen, and real time carries on once it is', async () => {
+  const fakes = new Fakes();
+  await fakes.realtime.start();
+  fakes.say({ kind: 'speech-started', atMs: 0 }, final('Run the tests.', 900), { kind: 'speech-ended', atMs: 900 });
+  await tick(20);
+  assert.deepEqual(fakes.sent, ['Run the tests.']);
+  fakes.agent(turnStart('Run the tests.'), text('a', 'I need to run them first. ', false, 'I need to run them first. '));
+  await tick();
+  fakes.realtime.approval(true);
+  assert.equal(fakes.phase, 'approval', 'the person is told the agent waits on them, on screen');
+  fakes.say({ kind: 'speech-started', atMs: 2000 }, final('Yes, go ahead.', 2900), { kind: 'speech-ended', atMs: 2900 });
+  await tick(20);
+  assert.deepEqual(fakes.sent, ['Run the tests.'], 'a spoken yes answers nothing, and is no prompt either');
+  assert.deepEqual([fakes.phase, fakes.realtime.state().heard, fakes.realtime.state().problem], ['approval', '', 'realtime.not_sent_approval']);
+  fakes.realtime.approval(false);
+  assert.deepEqual([fakes.phase, fakes.realtime.state().problem], ['waiting', null], 'answered on screen, real time carries on with the turn');
+  fakes.agent(text('b', 'All pass.', false, 'All pass.'), done());
+  await tick(40);
+  fakes.utterances[0]!.hear({ kind: 'started' });
+  fakes.utterances[0]!.hear({ kind: 'ended', reason: 'finished' });
+  assert.equal(fakes.phase, 'listening');
+  fakes.say({ kind: 'speech-started', atMs: 9000 }, final('Now push it.', 9900), { kind: 'speech-ended', atMs: 9900 });
+  await tick(20);
+  assert.deepEqual(fakes.sent, ['Run the tests.', 'Now push it.']);
+});

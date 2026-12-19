@@ -69,6 +69,9 @@ frontier-badge[data-state="running"]::before { animation: chat-pulse var(--chat-
 .composer .realtime-status .heard { color: var(--frontier-color-text); font-style: italic; min-inline-size: 0; overflow-wrap: anywhere; }
 .composer .realtime-status .realtime-problem { color: var(--frontier-color-danger); }
 .composer .realtime-toggle[aria-pressed="true"][data-phase="hearing"] { box-shadow: 0 0 0 2px var(--frontier-color-success); }
+/* What does not fit beside the composer's buttons goes on a line of its own, never under them. */
+.composer frontier-row:has(> .realtime-toggle) { flex-wrap: wrap; }
+.composer .status:not(:empty) { flex: none; }
 .composer.dragging { box-shadow: 0 0 0 2px var(--frontier-color-primary); }
 .below-composer { inline-size: calc(100% - 2 * var(--frontier-space-5)); max-inline-size: 860px; margin: calc(-1 * var(--frontier-space-3)) auto var(--frontier-space-4); }
 .below-composer p { margin: 0; font-size: var(--frontier-font-size-small); }
@@ -86,9 +89,12 @@ frontier-badge[data-state="running"]::before { animation: chat-pulse var(--chat-
 .new-chat .field-label > label { font-weight: 600; font-size: var(--frontier-font-size-small); }
 .new-chat .about { position-area: block-end span-inline-end; margin: var(--frontier-space-1) 0; inset: auto; max-inline-size: 20rem; font-weight: 400; text-transform: none; letter-spacing: normal; font-size: var(--frontier-font-size-small); }
 .new-chat .field small { color: var(--frontier-color-text-muted); }
-/* A picker is never narrower than what its control shows, so a long choice wraps the strip rather than hide its chevron. */
+/* A picker is never narrower than what its control shows, so a long choice wraps the strip rather than hide its chevron.
+   The pickers fill their line; on the last, the filler after them takes what they leave, so one picker that goes on to
+   a line of its own keeps a picker's width rather than stretch across it. */
 .new-chat .pickers { display: flex; flex-wrap: wrap; gap: var(--frontier-space-3); }
 .new-chat .pickers > .field { flex: 1 1 10.5rem; }
+.new-chat .pickers::after { content: ""; flex: 1000 1 0; }
 .new-chat .pickers select { min-inline-size: max-content; }
 .new-chat .readiness { flex-wrap: wrap; align-items: center; }
 .new-chat .readiness p { margin: 0; flex: 1 1 14rem; }
@@ -107,9 +113,6 @@ frontier-badge[data-state="running"]::before { animation: chat-pulse var(--chat-
 /* The compact panel is touched: controls grow to a finger's size. */
 .compact button:not(.entry), .compact select, .compact input, .compact summary { min-block-size: 44px; }
 .compact button:not(.entry) { min-inline-size: 44px; }
-/* What does not fit beside the composer's buttons goes on a line of its own, never under them. */
-.compact .composer frontier-row:has(> .realtime-toggle) { flex-wrap: wrap; }
-.compact .composer .status { flex: none; }
 .compact .composer { inline-size: calc(100% - 2 * var(--frontier-space-3)); margin-block-end: var(--frontier-space-3); }
 .compact .below-composer { inline-size: calc(100% - 2 * var(--frontier-space-3)); }
 `;

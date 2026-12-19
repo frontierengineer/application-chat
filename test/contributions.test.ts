@@ -100,3 +100,22 @@ test('every language has every token, and every token the code uses is there', (
   }
   for (const token of used) assert.ok(tokens.has(token), `token ${token} is in translations.json`);
 });
+
+test('Chat offers a badge for the dock that counts the chats waiting for approval, and opens the one that waited longest', () => {
+  const chatIcon = contributions.surface?.panels?.find((panel) => panel.id === 'chat')?.icon;
+  assert.deepEqual(contributions.surface?.badges, [{ id: 'approvals', title: 'Approvals', icon: chatIcon, description: 'Chats whose agent waits for your approval', actionId: 'open-approval' }]);
+  const action = contributions.surface?.actions?.find((entry) => entry.id === 'open-approval');
+  assert.ok(action && action.title.length > 0 && action.description.length > 0, 'the badge\'s action is declared');
+  assert.equal(action?.input, undefined, 'it asks nothing, as a press of the badge gives nothing');
+});
+
+test('every permission mode a runtime may offer has its words, and the words the transcript draws are there', () => {
+  const english = translations.en!;
+  for (const mode of ['ask', 'auto', 'allow']) {
+    assert.ok(english[`permission.${mode}`], `permission.${mode}`);
+    assert.ok(english[`permission.${mode}_description`], `permission.${mode}_description`);
+  }
+  assert.deepEqual([english['permission.ask'], english['permission.auto'], english['permission.allow']], ['Ask for approval', 'Auto', 'Allow everything']);
+  assert.deepEqual([english['transcript.permission'], english['transcript.permission_command'], english['transcript.waiting_approval']], ['Allow this action?', 'Run this command?', 'Waiting for your approval…']);
+  assert.ok(english['transcript.info_permission']);
+});

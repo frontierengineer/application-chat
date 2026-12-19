@@ -2,6 +2,10 @@ import type {
   AvailableModel,
   Failure,
   HostRegistration,
+  PermissionEvent,
+  PermissionMode,
+  PermissionOption,
+  PermissionRequest,
   PromptCapabilities,
   Result,
   RuntimeOnWorker,
@@ -170,9 +174,19 @@ export class FakeSession {
   queued: { turnId: string; prompt: SessionPromptOptions['prompt'] } | null = null;
   prompts: SessionPromptOptions['prompt'][] = [];
   canceled: string[] = [];
+  // How far its agent acts without asking, each mode a caller set, and what setting one next answers instead.
+  permissionModeState: PermissionMode;
+  readonly permissionModeCalls: PermissionMode[] = [];
+  permissionModeFailure: Failure | { ok: false; unavailable: true; message: string } | null = null;
+  // The agent's requests that wait on a person, oldest first, each answer a caller gave, and what answering next
+  // answers instead.
+  held: PermissionRequest[] = [];
+  readonly answers: { requestId: string; optionId: string }[] = [];
+  answerFailure: Failure | { ok: false; unavailable: true; message: string } | null = null;
   private turns = 0;
   readonly followers = listeners<TranscriptEvent>();
   readonly turnWatchers = listeners<TurnEvent>();
+  readonly permissionWatchers = listeners<PermissionEvent>();
   private readonly installation: FakeInstallation;
 
   constructor(installation: FakeInstallation, id: string, options: SessionCreateOptions, place: FakePlace) {
@@ -185,6 +199,7 @@ export class FakeSession {
     this.place = place;
     this.files = fakeFiles(installation, () => this.place.directory);
     this.agentId = options.agentSessionId ?? `agent-${id}`;
+    this.permissionModeState = options.permissionMode ?? 'allow';
   }
 
   projectId(): string | null { return this.place.projectId; }
@@ -200,6 +215,8 @@ export class FakeSession {
   modes() { return this.modeState; }
   commands() { return []; }
   promptCapabilities(): PromptCapabilities { return this.capabilities; }
+  permissionMode(): PermissionMode { return this.permissionModeState; }
+  pendingPermissions(): number { return this.held.length; }
 
   // The agent reporting itself as it opens, told through sessions.onChanged as the Application context tells it.
   report(available: SessionMode[], current: string | null): void {
@@ -264,6 +281,8 @@ export class FakeSession {
     // No agent replays what a turn used, nor its end.
     if (usage !== null) this.emit({ type: 'usage', usage, timestamp: this.installation.now() }, []);
     this.emit({ type: 'done', stopReason, usage: usage ?? { contextUsed: 0, contextWindow: 0, costAmount: null, costCurrency: null }, timestamp: this.installation.now() }, []);
+    // A request its turn held is answered cancelled as the turn ends.
+    for (const request of [...this.held]) this.settle(request.requestId, 'canceled');
     this.turn = null;
     this.turnWatchers.emit({ type: 'turn.finished', sessionId: this.id, turnId, timestamp: this.installation.now(), stopReason, error: null, usage, tokens: null });
     this.installation.changed('session', this.id);
@@ -302,6 +321,52 @@ export class FakeSession {
 
   watchTurns(handler: Handler<TurnEvent>): Subscription {
     return this.turnWatchers.add(handler);
+  }
+
+  async setPermissionMode(mode: PermissionMode): Promise<Result> {
+    this.permissionModeCalls.push(mode);
+    if (this.permissionModeFailure) return this.permissionModeFailure;
+    const runtime = this.installation.runtimes.find((entry) => entry.id === this.runtimeId);
+    if (!permissionModesOf(runtime).includes(mode)) return { ok: false, retriable: false, field: 'mode', message: `${runtime?.title ?? 'The runtime'} does not offer ${mode}.` };
+    this.permissionModeState = mode;
+    // Allowing everything answers every request that waits.
+    if (mode === 'allow') for (const request of [...this.held]) this.settle(request.requestId, 'allowed');
+    this.installation.changed('session', this.id);
+    return { ok: true, value: undefined };
+  }
+
+  // As the platform hands them over: every request waiting now first, as asked, then each as it comes.
+  watchPermissions(handler: Handler<PermissionEvent>): Subscription {
+    const waiting = [...this.held];
+    queueMicrotask(() => { for (const request of waiting) handler({ type: 'permission.asked', sessionId: this.id, request, timestamp: request.askedAt }); });
+    return this.permissionWatchers.add(handler);
+  }
+
+  async answerPermission(requestId: string, optionId: string): Promise<Result> {
+    this.answers.push({ requestId, optionId });
+    if (this.answerFailure) return this.answerFailure;
+    const request = this.held.find((entry) => entry.requestId === requestId);
+    if (!request) return { ok: false, retriable: false, message: 'No such request waits: it was answered elsewhere, or settled.', detail: { kind: 'settled' } };
+    if (!request.options.some((option) => option.optionId === optionId)) return { ok: false, retriable: false, field: 'optionId', message: `The request offers no option ${optionId}.` };
+    this.settle(requestId, 'answered', optionId);
+    return { ok: true, value: undefined };
+  }
+
+  // The agent asking a person, about a tool call of its turn, with an allow and a reject unless it offers others.
+  ask(request: Partial<PermissionRequest> & { requestId: string; callId: string; title: string }): PermissionRequest {
+    const options: PermissionOption[] = [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'always', name: 'Always allow', kind: 'allow_always' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }];
+    const asked: PermissionRequest = { turnId: this.turn?.turnId ?? null, toolKind: 'execute', input: {}, content: [], locations: [], options, askedAt: Date.now(), ...request };
+    this.held.push(asked);
+    this.permissionWatchers.emit({ type: 'permission.asked', sessionId: this.id, request: asked, timestamp: asked.askedAt });
+    this.installation.changed('session', this.id);
+    return asked;
+  }
+
+  settle(requestId: string, how: 'answered' | 'allowed' | 'canceled' | 'gone', optionId: string | null = null): void {
+    if (!this.held.some((entry) => entry.requestId === requestId)) return;
+    this.held = this.held.filter((entry) => entry.requestId !== requestId);
+    this.permissionWatchers.emit({ type: 'permission.settled', sessionId: this.id, requestId, how, optionId, timestamp: Date.now() });
+    this.installation.changed('session', this.id);
   }
 
   get transcript() {
@@ -351,6 +416,12 @@ export interface FakeRuntime {
   id: string;
   title: string;
   reports: Record<string, Omit<RuntimeOnWorker, 'workerId'>>;
+  // 'ask' and 'allow' where absent, as a runtime that ties no mode of its agent to 'auto' offers.
+  permissionModes?: PermissionMode[];
+}
+
+function permissionModesOf(runtime: FakeRuntime | undefined): PermissionMode[] {
+  return runtime?.permissionModes ?? ['ask', 'allow'];
 }
 
 export class FakeInstallation {
@@ -359,7 +430,12 @@ export class FakeInstallation {
   // How long after a session is created its agent reports the modes it offers.
   reportDelay = 0;
   agentModes: SessionMode[] = [{ id: 'default', name: 'Default', description: null }, { id: 'plan', name: 'Plan', description: 'Plans before it acts' }];
+  // Every notification made, and those not replaced, withdrawn or dismissed, by id, as Frontier keeps them; each id
+  // withdrawn, and what making one waits on before it is kept.
   notified: { title: string; body?: string; priority: string; key?: string }[] = [];
+  readonly shownNotifications = new Map<string, { title: string; body?: string; priority: string; key?: string }>();
+  readonly withdrawn: string[] = [];
+  notificationHold: Promise<void> | null = null;
   readonly store = new FakeStore();
   readonly sessionMap = new Map<string, FakeSession>();
   runtimes: FakeRuntime[] = [];
@@ -405,6 +481,7 @@ export class FakeInstallation {
       id: runtime.id,
       title: runtime.title,
       options: [],
+      permissionModes: [...permissionModesOf(runtime)],
       on: (workerId: string): RuntimeOnWorker | null => {
         const report = runtime.reports[workerId];
         return report ? { workerId, ...report } : null;
@@ -433,7 +510,25 @@ export class FakeInstallation {
       translate: (token: string) => translations[token] ?? token,
       store: this.store,
       logger: { debug: async () => {}, info: async () => {}, warn: async () => {}, error: async () => {} },
-      notifications: { create: async (notification: { title: string; body?: string; priority: string; key?: string }) => { installation.notified.push(notification); return ok({ id: `notification-${installation.notified.length}` }); } },
+      notifications: {
+        // One made with the key of an earlier one of the same maker takes its place.
+        create: async (notification: { title: string; body?: string; priority: string; key?: string }) => {
+          installation.notified.push(notification);
+          const id = `notification-${installation.notified.length}`;
+          if (installation.notificationHold) await installation.notificationHold;
+          for (const [shownId, shown] of installation.shownNotifications) if (notification.key !== undefined && shown.key === notification.key) installation.shownNotifications.delete(shownId);
+          installation.shownNotifications.set(id, notification);
+          return ok({ id });
+        },
+        // One this application made is withdrawn; one already dismissed answers done; another maker's is refused.
+        delete: async (id: string) => {
+          installation.withdrawn.push(id);
+          const made = Number(/^notification-(\d+)$/.exec(id)?.[1] ?? 0);
+          if (made < 1 || made > installation.notified.length) return notFound(`This application made no notification ${id}.`);
+          installation.shownNotifications.delete(id);
+          return ok(undefined);
+        },
+      },
       sessions: {
         async create(options: SessionCreateOptions) {
           installation.createOptions.push(options);
@@ -444,6 +539,7 @@ export class FakeInstallation {
           const refused = (field: string, message: string): Failure => ({ ok: false, retriable: false, field, message });
           if (options.projectId && options.workspaceId) return refused('projectId', 'Name a project or a workspace, not both.');
           if (options.agentSessionId && (options.projectId || options.workspaceId)) return refused('projectId', 'A session resuming a conversation works where it began.');
+          if (options.permissionMode !== undefined && !permissionModesOf(runtime).includes(options.permissionMode)) return refused('permissionMode', `${runtime.title} does not offer ${options.permissionMode}.`);
           const id = `session-${installation.counter + 1}`;
           let place: FakePlace = { projectId: null, workspaceId: null, directory: `/home/me/.frontier/workspaces/${id}`, branch: null };
           let joined: FakeWorkspace | null = null;
@@ -481,6 +577,8 @@ export class FakeInstallation {
           const session = installation.sessionMap.get(id);
           if (!session) return notFound(`There is no session ${id}.`);
           if (installation.releaseFailure) return installation.releaseFailure;
+          // A request its agent held goes with the agent.
+          for (const request of [...session.held]) session.settle(request.requestId, 'gone');
           installation.sessionMap.delete(id);
           installation.releasedSessions.set(id, session);
           installation.released.push(id);

@@ -66,7 +66,15 @@ named Chat, which starts empty.
   which decides the rest; the project, none, the chat then working in a folder
   of its own, or one of the projects on that worker, added in the Projects
   view; where in the project; then the runtime, the model and its settings
-  (such as effort). A worker that is offline is shown and cannot be chosen.
+  (such as effort), and Permissions: how far the agent acts without asking,
+  of the modes the runtime offers, Ask for approval (it asks before every edit
+  and command), Auto (it decides what is safe, and asks about the rest, where
+  the runtime ties a mode of its agent to it) and Allow everything (it acts
+  without asking), what the one chosen means said under it. A new chat starts
+  on the mode the last chat started from this form started in, the same on
+  every surface, else Allow everything, Frontier's default; every session of
+  the chat starts in the mode its record keeps. A worker that is offline is
+  shown and cannot be chosen.
   Each Surface starts a new chat as it last started one, the worker, runtime,
   model, project and where in it, where they are still there, so most chats
   need only the prompt; otherwise Chat picks a runtime that is ready on a
@@ -107,8 +115,11 @@ named Chat, which starts empty.
 - **The next prompt** can be sent while a turn runs. It waits, and a newer one
   replaces it. A queued prompt can be canceled, and a running turn stopped,
   keeping what the agent wrote.
-- **Runtime, model and mode** sit in the composer's bar; the model and mode
-  change during a session where the agent allows it. The model picker is the
+- **Runtime, model, permissions and mode** sit in the composer's bar; the model and mode
+  change during a session where the agent allows it. Permissions, left of the
+  mode, changes how far the agent acts without asking at once, even in a turn
+  that runs, and the chat keeps it, so a session it resumes on starts in it;
+  a release keeps the mode the session ran in, changed here or elsewhere. The model picker is the
   Design System's `frontier-combobox`: typing "deepseek flash" shows every
   DeepSeek Flash model. So are the new chat form's model, agent definition
   and project pickers.
@@ -122,14 +133,41 @@ named Chat, which starts empty.
   deleted by the person, as deleting one may discard work nothing else keeps.
 - **Other sessions**, such as an agent's sub-agents, are listed too, to watch
   and prompt.
+- **A request for approval**, which the agent makes under Ask for approval and
+  Auto, is drawn by the transcript under the tool call it asks about, with a
+  button for each of the agent's options, and while one waits the transcript
+  says it waits for your approval where it says the agent is working. A press
+  answers it; the request leaves the transcript as it settles, answered here or
+  on another surface, allowed as the mode became Allow everything, or
+  cancelled with its turn. A press another surface beat is said lightly, and
+  one Frontier could not deliver says why and leaves the buttons to be pressed
+  again. Chats, and the chat's header, mark a chat whose agent waits as Waits
+  for approval, before Running.
 
-When a turn ends while no view shows its chat, Chat raises a notification:
-the agent waits on you. A chat starts its agent in the background, so a slow
-launch shows as Starting, and one that does not start says why.
+A chat whose agent has held a request a minute unanswered raises a
+notification, "“title” waits for your approval", its body the agent's words for
+what it asks to do; a person watching has answered by then and is not pinged.
+It is keyed `permission:` and the session's id, so the next request of the
+session that waits a minute takes its place and never adds another. Once the
+request it tells of is answered, here or elsewhere, or settles, Chat withdraws
+it, or raises it again for the request of the session asked last that still
+waits a minute or more; releasing the chat withdraws it too. One answered
+within the minute raises none. Chat follows each chat's session for
+this from the chat's first prompt, and again when the chat is resumed, so a
+request held since before the Host restarted counts from when it was asked. A
+turn that ends raises no notification. A chat starts its agent in the
+background, so a slow launch shows as Starting, and one that does not start
+says why.
+
+The **Approvals** badge, which a person may pin to the workstation's badge
+dock, counts the chats whose agent waits for approval, in warning tone, and
+says nothing at none. Each open Chat panel keeps it, from the sessions'
+pending requests. Pressed, it opens the chat that has waited longest.
 
 Chat's sessions are public, so the Sessions view, agents and other
-Applications see them. Everything Chat keeps is in its store under `chats/`,
-the same on every surface.
+Applications see them. Everything Chat keeps is in its store, the same on
+every surface: the chats under `chats/`, and the permission mode the last chat
+started in at `settings/permission-mode`.
 
 ### Talking in real time
 
@@ -165,6 +203,11 @@ them.
 - Speaking over the reply pauses it at once. If the transcriber hears words,
   the rest of the reply is dropped, the agent's turn is cancelled, and what
   the person said goes as the next prompt. A cough lets it play on.
+- While the agent waits for your approval, nothing you say is sent, nor does
+  it cancel the turn: a spoken yes to a command you have not seen is no choice.
+  The status under the composer says to answer the request on screen, words
+  heard meanwhile are said not to be sent, and talk carries on once the
+  request is answered.
 - A microphone, transcriber or synthesizer that cannot be had is said under
   the composer in the platform's words; typing works throughout. Pressing the
   button again lets go of the microphone and stops the reply.
@@ -196,7 +239,7 @@ Agents and other Applications call them too.
 
 | Method | What it does |
 | --- | --- |
-| `create-chat` | Starts a chat on a runtime and worker, in a new worktree of a project, a workspace of one shared, or a folder of its own, optionally on an id the caller chose, and sends its first prompt. |
+| `create-chat` | Starts a chat on a runtime and worker, in a new worktree of a project, a workspace of one shared, or a folder of its own, in a permission mode the runtime offers, optionally on an id the caller chose, and sends its first prompt. |
 | `prompt-chat` | Sends a prompt, resuming a released chat first; `spoken` says the person said it in real time. |
 | `resume-chat` | Starts a released chat again on a fresh session. |
 | `release-chat` | Stops a chat's agent, keeping the conversation and the files where it worked. |
@@ -204,16 +247,17 @@ Agents and other Applications call them too.
 | `list-chats` | Every chat, most recently prompted first. |
 
 Actions, for the Command Palette and for agents as tools: `new-chat` (Alt+N),
-`start-chat`, `open-chat`, `prompt-chat` and `release-chat`. The `chats` option
-source lists the chats for their inputs.
+`start-chat`, `open-chat`, `prompt-chat`, `release-chat` and `open-approval`,
+which the Approvals badge runs. The `chats` option source lists the chats for
+their inputs.
 
 ## Layout
 
 | Path | What |
 | --- | --- |
 | `contributions.json` | The Application as data. |
-| `host.ts`, `src/host/chats.ts` | The methods. |
-| `surface.ts`, `src/actions.ts` | The surface registration and its actions. |
+| `host.ts`, `src/host/chats.ts` | The methods, and the notification of a chat waiting for approval. |
+| `surface.ts`, `src/actions.ts` | The surface registration and its actions, the chat waiting longest for approval among them. |
 | `src/link.ts` | How a chat, and a file the agent named, is opened in a target of the deck, on which key, values and title, and how Chats learns what the Chat panels show. |
 | `src/view/` | The panels: the list, the new chat form, the conversation and the composer, and a file the agent named. |
 | `src/spoken.ts` | What the agent is told of a turn spoken in real time, and leaving it out of the prompts drawn. |

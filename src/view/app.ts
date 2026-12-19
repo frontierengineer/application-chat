@@ -59,6 +59,8 @@ export class ChatApp {
   private draftTimer = 0;
   private tabTitle: string | null = null;
   private closing = false;
+  // What the approvals badge last said, so it is told only of a change.
+  private approvalsShown: string | null = null;
 
   constructor(context: PanelContext, layout: Layout) {
     this.context = context;
@@ -130,6 +132,7 @@ export class ChatApp {
     });
     await Promise.all([this.loadChats(), this.loadSessions(), this.reloadRuntimes(), this.reloadWorkers(), this.reloadProjects()]);
     this.loaded = true;
+    this.drawBadge();
     if (this.layout === 'list') {
       this.drawAll();
       return;
@@ -302,7 +305,27 @@ export class ChatApp {
       this.redrawQueued = false;
       this.drawList();
       this.refreshMain();
+      this.drawBadge();
     });
+  }
+
+  // The approvals badge, which a person may pin to the workstation's badge dock: how many of Chat's chats have an agent
+  // waiting for their approval, in warning tone, and nothing at none. Pressed, it opens the one that waited longest.
+  private drawBadge(): void {
+    const waiting = [...this.chats.values()].filter((chat) => (chat.sessionId ? this.sessions.get(chat.sessionId)?.pendingPermissions() ?? 0 : 0) > 0).length;
+    const text = waiting > 0 ? String(waiting) : '';
+    if (text === this.approvalsShown) return;
+    this.approvalsShown = text;
+    void this.context.badges.update('approvals', { text, variant: waiting > 0 ? 'warning' : null });
+  }
+
+  // Writes a change to a chat's record over the one read, as another write may have come first.
+  private async changeChat(chatId: string, change: (chat: ChatRecord) => ChatRecord): Promise<Result> {
+    const entry = await this.context.store.getJsonEntry<ChatRecord>(chatKey(chatId));
+    if (!entry.ok) return entry;
+    if (!entry.value) return failure(this.t('app.chat_gone'), false);
+    const saved = await this.context.store.putJsonEntry({ key: chatKey(chatId), value: change(entry.value.value), revision: entry.value.revision });
+    return saved.ok ? { ok: true, value: undefined } : saved;
   }
 
   // A new chat asked for in this panel. Its id is made when its tab opens, or here where it shows in place.
@@ -517,6 +540,8 @@ export class ChatApp {
         meta: () => [this.t('conversation.on_worker', { runtime: this.runtimeTitle(chat.runtimeId), worker: this.workerTitle(chat.workerId) }), projectLabel(chat.project) ?? this.t('conversation.no_project')].join(' · '),
         session,
         models: () => this.runtimes.find((runtime) => runtime.id === chat.runtimeId)?.on(chat.workerId)?.models ?? [],
+        permissionModes: () => this.runtimes.find((runtime) => runtime.id === chat.runtimeId)?.permissionModes ?? [],
+        keepPermissionMode: (mode) => this.changeChat(chat.id, (current) => ({ ...current, permissionMode: mode })),
         prompt: async (prompt: ChatPrompt, spoken: boolean) => {
           const answer = await this.call<PromptChatOutput>('prompt-chat', { chatId: chat.id, prompt: prompt as unknown, spoken, wait: false });
           if (answer.ok && answer.value.sessionId !== null && !this.sessions.has(answer.value.sessionId)) await this.reloadSession(answer.value.sessionId, 'added');
@@ -528,13 +553,7 @@ export class ChatApp {
           if (answer.ok && answer.value.sessionId !== null) await this.reloadSession(answer.value.sessionId, 'added');
           return answer.ok ? { ok: true, value: undefined } : answer;
         },
-        rename: async (title: string) => {
-          const entry = await this.context.store.getJsonEntry<ChatRecord>(chatKey(chat.id));
-          if (!entry.ok) return entry;
-          if (!entry.value) return failure(this.t('app.chat_gone'), false);
-          const saved = await this.context.store.putJsonEntry({ key: chatKey(chat.id), value: { ...entry.value.value, title }, revision: entry.value.revision });
-          return saved.ok ? { ok: true, value: undefined } : saved;
-        },
+        rename: (title: string) => this.changeChat(chat.id, (current) => ({ ...current, title })),
         remove: async () => {
           const answer = await this.call('remove-chat', { chatId: chat.id });
           if (answer.ok) {
@@ -559,6 +578,8 @@ export class ChatApp {
         meta: () => this.t('conversation.on_worker', { runtime: this.runtimeTitle(first.runtimeId), worker: this.workerTitle(first.workerId) }),
         session,
         models: () => this.runtimes.find((runtime) => runtime.id === first.runtimeId)?.on(first.workerId)?.models ?? [],
+        permissionModes: () => this.runtimes.find((runtime) => runtime.id === first.runtimeId)?.permissionModes ?? [],
+        keepPermissionMode: null,
         prompt: async (prompt: ChatPrompt, spoken: boolean) => {
           const live = session();
           if (!live) return failure(this.t('app.session_gone'), false);
@@ -688,20 +709,22 @@ function targetOf(selection: Selection): Target | null {
   return selection.kind === 'session' ? `session:${selection.id}` : selection.id;
 }
 
-export type State = { state: 'running' | 'queued' | 'idle' | 'inactive' | 'released' | 'starting' | 'failed'; label: string };
+export type State = { state: 'approval' | 'running' | 'queued' | 'idle' | 'inactive' | 'released' | 'starting' | 'failed'; label: string };
 
 export function stateOf(session: Session | null, chat: ChatRecord | null, t: (token: string) => string): State {
   if (chat?.starting) return { state: 'starting', label: t('state.starting') };
   if (!session && chat?.startFailure) return { state: 'failed', label: t('state.failed') };
   if (!session) return chat?.releasedAt ? { state: 'released', label: t('state.released') } : { state: 'released', label: t('state.ended') };
   if (!session.isActive()) return { state: 'inactive', label: t('state.inactive') };
+  // Its turn runs too, but waiting for the person's approval is what they can act on.
+  if (session.pendingPermissions() > 0) return { state: 'approval', label: t('state.approval') };
   const turn = session.currentTurn();
   if (turn && turn.startedAt !== null) return { state: 'running', label: t('state.running') };
   if (turn) return { state: 'queued', label: t('state.queued') };
   return { state: 'idle', label: t('state.idle') };
 }
 
-const tones: Record<State['state'], string> = { running: 'success', queued: 'warning', inactive: 'warning', idle: 'muted', released: 'muted', starting: 'accent', failed: 'danger' };
+const tones: Record<State['state'], string> = { approval: 'warning', running: 'success', queued: 'warning', inactive: 'warning', idle: 'muted', released: 'muted', starting: 'accent', failed: 'danger' };
 
 export function stateBadge(state: State): HTMLElement {
   return ds('frontier-badge', { 'data-tone': tones[state.state], 'data-state': state.state }, state.label);
