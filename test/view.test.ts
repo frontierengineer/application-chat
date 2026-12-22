@@ -131,7 +131,7 @@ async function startChat(page: Page, prompt: string): Promise<void> {
 }
 
 // Where a new chat runs and which agent, as its form shows them under the prompt: each picker's label and what it shows.
-const pickersOf = (page: Page) => page.locator('.new-chat .pickers > .field').evaluateAll((fields) => fields.map((field) => {
+const pickersOf = (page: Page) => page.locator('frontier-session-start [data-part="pickers"] > [data-part="field"]').evaluateAll((fields) => fields.map((field) => {
   const label = field.querySelector('label')?.textContent ?? '';
   const typed = field.querySelector('frontier-combobox input') as HTMLInputElement | null;
   const select = field.querySelector('select');
@@ -160,7 +160,13 @@ const emptyViews = (page: Page) => page.locator('frontier-empty:visible').evalua
 
 async function shot(page: Page, name: string): Promise<void> {
   await said(page, name);
-  if (shots) await page.screenshot({ path: join(shots, `${name}.png`) });
+  if (!shots) return;
+  await page.screenshot({ path: join(shots, `${name}.png`) });
+  // The same in dark, once its colours have settled, for a person to look at both.
+  await page.evaluate("document.documentElement.dataset.mode = 'dark'");
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  await page.screenshot({ path: join(shots, `${name}-dark.png`) });
+  await page.evaluate("document.documentElement.dataset.mode = 'light'");
 }
 
 async function eventually(check: () => Promise<boolean>, what: string, attempts = 50): Promise<void> {
@@ -176,7 +182,7 @@ test('a first chat starts from one prompt, streams its turn, queues, cancels, sw
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
   await eventually(async () => (await pickersOf(page)).length === 5, 'the pickers');
   assert.deepEqual(await pickersOf(page), ['Worker: Laptop', 'Project: No project', 'Runtime: Claude Code · ready', "Model: Agent's default", 'Permissions: Allow everything'], 'where it runs, which agent and how far it acts without asking show under the prompt, the worker first, with nothing to open');
-  assert.equal(await page.locator('.readiness').textContent(), 'ReadyClaude Code is ready on Laptop.', 'the runtime is known to be ready before the prompt is sent');
+  assert.equal(await page.locator('frontier-session-start [data-part="readiness"]').textContent(), 'ReadyClaude Code is ready on Laptop.', 'the runtime is known to be ready before the prompt is sent');
   const newChat = page.locator('.list-pane').getByRole('button', { name: 'New chat' });
   assert.deepEqual([await newChat.getAttribute('title'), await newChat.getAttribute('aria-description')], [null, 'Opens a new chat\'s form, where a prompt starts a chat with an agent; Alt+N opens it too.'], 'what New chat does is its info, said to assistive technology too, with no hover text beside it');
   assert.equal(await page.getByLabel('Prompt', { exact: true }).getAttribute('aria-description'), 'What the agent is asked first; Enter starts the chat and Shift+Enter adds a line.', 'the prompt\'s keys are said to assistive technology');
@@ -285,7 +291,7 @@ test('the new chat form shows where it runs and which agent under the prompt, th
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
   await eventually(async () => (await pickersOf(page)).length === 5, 'the pickers');
   assert.deepEqual(await optionsOf(page, 'worker'), ['Laptop', 'Build server', 'Travel laptop (offline) (disabled)'], 'an offline worker is shown, and cannot be chosen');
-  const places = await page.locator('.new-chat .pickers > .field').evaluateAll((fields) => fields.map((field) => { const box = field.getBoundingClientRect(); return { top: Math.round(box.top), left: Math.round(box.left), width: Math.round(box.width) }; }));
+  const places = await page.locator('frontier-session-start [data-part="pickers"] > [data-part="field"]').evaluateAll((fields) => fields.map((field) => { const box = field.getBoundingClientRect(); return { top: Math.round(box.top), left: Math.round(box.left), width: Math.round(box.width) }; }));
   assert.equal(new Set(places.slice(0, 4).map((place) => place.top)).size, 1, `where it runs and which agent sit on one line: ${JSON.stringify(places)}`);
   assert.ok(places[4]!.top > places[0]!.top && places[4]!.left === places[0]!.left && places[4]!.width < places[0]!.width * 1.1, `Permissions starts the next line, under the worker, a picker's width rather than across the line: ${JSON.stringify(places)}`);
   await page.getByLabel('Worker', { exact: true }).selectOption('w2');
@@ -300,12 +306,34 @@ test('the new chat form shows where it runs and which agent under the prompt, th
   await page.getByRole('button', { name: 'Use Laptop' }).click();
   await eventually(async () => (await page.getByLabel('Worker', { exact: true }).inputValue()) === 'w1', 'the chat to move to the worker where the runtime is ready');
   assert.equal(await page.getByLabel('Runtime', { exact: true }).inputValue(), 'github.com/frontierengineer/application-opencode', 'the runtime stays');
-  assert.equal(await page.locator('.readiness').textContent(), 'ReadyOpenCode is ready on Laptop.');
+  assert.equal(await page.locator('frontier-session-start [data-part="readiness"]').textContent(), 'ReadyOpenCode is ready on Laptop.');
   assert.equal(await page.getByRole('button', { name: 'Start chat' }).isDisabled(), false);
   await page.close();
 });
 
 const claudeCode = 'github.com/frontierengineer/application-claude-code';
+const openCode = 'github.com/frontierengineer/application-opencode';
+const confinedOption = `window.installation.runtimes.find((runtime) => runtime.id === '${openCode}').options = [{ type: 'boolean', key: 'confined', label: 'Confined to its directory', description: 'The agent reads only files in the directory it runs in.', default: false }, { type: 'text', key: 'frontierTools', label: 'Frontier tools' }]`;
+
+test("the new chat form's choices are Frontier's session start, as in every form that starts a session, and a runtime's own options are chosen in it and start the chat", {}, async () => {
+  const page = await open('deck', undefined, confinedOption);
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  await eventually(async () => (await pickersOf(page)).length === 5, 'the pickers');
+  const names = (selector: string) => page.locator(selector).evaluateAll((controls) => controls.map((control) => control.getAttribute('name')));
+  assert.deepEqual(await names('.new-chat form frontier-session-start select'), ['worker', 'project', 'runtime', 'model', 'permissionMode'], 'where it runs, which agent and how far it acts alone are drawn by the Design System');
+  assert.deepEqual(await names('.new-chat form select'), ['worker', 'project', 'runtime', 'model', 'permissionMode', 'agentDefinition'], "the form's own choice is the agent definition alone");
+  await page.getByLabel('Runtime', { exact: true }).selectOption(openCode);
+  await eventually(async () => (await pickersOf(page)).length === 7, "the runtime's own options");
+  assert.deepEqual((await pickersOf(page)).slice(4, 6), ['Confined to its directory: on', 'Frontier tools: ']);
+  assert.equal(await page.getByRole('button', { name: 'About Confined to its directory' }).getAttribute('title'), 'The agent reads only files in the directory it runs in.');
+  await page.getByLabel('Confined to its directory', { exact: true }).check();
+  await shot(page, 'deck-new-chat-runtime-options');
+  await startChat(page, 'Read the notes');
+  const calls = await page.evaluate<{ method: string; input: Record<string, unknown> }[]>('window.installation.calls');
+  assert.deepEqual(calls.find((call) => call.method === 'create-chat')?.input.runtimeOptions, { confined: true }, 'only what the person set goes with the chat');
+  assert.deepEqual(await page.evaluate("window.installation.createOptions[0].runtimeOptions"), { confined: true }, 'and its session starts with it');
+  await page.close();
+});
 const signedOut = `Object.assign(window.installation.runtimes[0].reports.w2, { ready: false, signedIn: false, reason: 'Not signed in on this Worker.' })`;
 
 test('a runtime not signed in on the worker chosen is signed in from the form, which keeps the prompt and every choice', {}, async () => {
@@ -487,7 +515,7 @@ test('the new chat form starts a chat in a new worktree of a project of the work
   assert.deepEqual(await optionsOf(page, 'workspace'), ['A new branch from main', 'A new worktree on a branch that exists', 'Its own checkout', 'fix-login', 'old-branch · Its directory is gone from Laptop. (disabled)'], 'a new worktree from the base, or a workspace of the project to share');
   assert.equal(await page.getByLabel('Work in', { exact: true }).inputValue(), '');
   assert.equal(await page.getByLabel('Work name', { exact: true }).getAttribute('data-info'), "Names the new worktree's branch, such as fix-login, which Frontier names when it is left empty.", 'the work name says in its info that it names the branch');
-  assert.equal(await page.locator('.setup').textContent(), "The project's setup runs as the new worktree is made: npm ci");
+  assert.equal(await page.locator('frontier-session-start [data-part="setup"]').textContent(), "The project's setup runs as the new worktree is made: npm ci");
   await page.getByLabel('Work name', { exact: true }).fill('Fix login');
   assert.deepEqual(await pickersOf(page), ['Worker: Laptop', 'Project: frontier', 'Work in: A new branch from main', 'Work name: Fix login', 'Runtime: OpenCode · ready', "Model: Agent's default", 'Permissions: Allow everything']);
   await said(page, 'a project to work in');
@@ -507,11 +535,11 @@ test('the new chat form starts a chat in a new worktree on a branch that exists,
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
   await chooseProject(page, 'frontier');
   await page.getByLabel('Work in', { exact: true }).selectOption({ label: 'A new worktree on a branch that exists' });
-  const offered = () => page.locator('#new-chat-branches option').evaluateAll((list) => list.map((option) => (option as HTMLOptionElement).value));
+  const offered = () => page.locator('frontier-session-start datalist option').evaluateAll((list) => list.map((option) => (option as HTMLOptionElement).value));
   await eventually(async () => (await offered()).length > 0, 'the branches of the project');
   assert.deepEqual(await offered(), ['main', 'release-2'], 'a branch a worktree is on is one of the workspaces instead');
   assert.equal(await page.getByLabel('Work name', { exact: true }).count(), 0, 'a branch that exists has its name');
-  assert.equal(await page.locator('.setup').textContent(), "The project's setup runs as the new worktree is made: npm ci");
+  assert.equal(await page.locator('frontier-session-start [data-part="setup"]').textContent(), "The project's setup runs as the new worktree is made: npm ci");
   await page.getByLabel('Prompt', { exact: true }).fill('Carry on the release');
   await page.getByRole('button', { name: 'Start chat' }).click();
   await eventually(async () => (await page.locator('.new-chat [role="alert"]').textContent()) === 'Name the branch the new worktree is on.', 'the branch to be asked for');
@@ -532,7 +560,7 @@ test('the new chat form shares a workspace of a project already there, which tak
   await chooseProject(page, 'frontier');
   await page.getByLabel('Work in', { exact: true }).selectOption({ label: 'fix-login' });
   assert.equal(await page.getByLabel('Work name', { exact: true }).count(), 0, 'a workspace already there has its branch');
-  assert.equal(await page.locator('.setup').isVisible(), false, 'no worktree is made, so no setup runs');
+  assert.equal(await page.locator('frontier-session-start [data-part="setup"]').isVisible(), false, 'no worktree is made, so no setup runs');
   await said(page, 'a workspace to share');
   await chooseProject(page, 'No project');
   assert.equal(await page.locator('select[name="workspace"]').count(), 0, 'with no project there is nothing to choose in one');
@@ -577,7 +605,7 @@ test('the new chat form offers the runtime\'s permission modes after the model, 
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
   await eventually(async () => (await pickersOf(page)).length === 5, 'the pickers');
   const permissions = page.getByLabel('Permissions', { exact: true });
-  const hint = page.locator('.new-chat .pickers > .field', { has: page.locator('select[name="permissionMode"]') }).locator('small');
+  const hint = page.locator('frontier-session-start [data-part="pickers"] > [data-part="field"]', { has: page.locator('select[name="permissionMode"]') }).locator('small');
   assert.deepEqual(await optionsOf(page, 'permissionMode'), ['Ask for approval', 'Auto', 'Allow everything'], 'the modes Claude Code offers');
   assert.deepEqual([await permissions.inputValue(), await hint.textContent()], ['allow', 'Acts without asking you.'], 'with no chat started yet, the agent acts without asking');
   await permissions.selectOption('ask');
@@ -603,7 +631,7 @@ test('a mode kept that the runtime chosen does not offer gives way to Allow ever
   const page = await open('deck', undefined, "window.installation.store.seed('settings/permission-mode', 'auto')");
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
   await eventually(async () => (await pickersOf(page)).includes('Permissions: Auto'), 'the mode the last chat started in');
-  assert.equal(await page.locator('.new-chat .pickers small', { hasText: 'The agent decides what is safe, and asks you about the rest.' }).count(), 1);
+  assert.equal(await page.locator('frontier-session-start [data-part="pickers"] small', { hasText: 'The agent decides what is safe, and asks you about the rest.' }).count(), 1);
   await page.getByLabel('Runtime', { exact: true }).selectOption('github.com/frontierengineer/application-opencode');
   assert.equal(await page.getByLabel('Permissions', { exact: true }).inputValue(), 'allow');
   await page.getByLabel('Runtime', { exact: true }).selectOption('github.com/frontierengineer/application-claude-code');
@@ -1018,11 +1046,11 @@ test('with no runtime installed, or no worker paired, the new chat form is an ic
 test('the new chat form says its worker is offline, or its runtime has not reported from it, with nothing of what to do', {}, async () => {
   const offline = await open('deck', undefined, 'window.installation.workers.forEach((worker) => { worker.connected = false; })');
   await offline.getByRole('heading', { name: 'New chat' }).waitFor();
-  await eventually(async () => (await offline.locator('.readiness p').textContent()) === 'Laptop is offline.', 'the worker said to be offline');
+  await eventually(async () => (await offline.locator('frontier-session-start [data-part="readiness"] p').textContent()) === 'Laptop is offline.', 'the worker said to be offline');
   await offline.close();
   const unreported = await open('deck', undefined, 'window.installation.runtimes.forEach((runtime) => { runtime.reports = {}; })');
   await unreported.getByRole('heading', { name: 'New chat' }).waitFor();
-  await eventually(async () => (await unreported.locator('.readiness p').textContent()) === 'Claude Code has not reported from Laptop yet.', 'the runtime said not to have reported');
+  await eventually(async () => (await unreported.locator('frontier-session-start [data-part="readiness"] p').textContent()) === 'Claude Code has not reported from Laptop yet.', 'the runtime said not to have reported');
   await unreported.close();
 });
 

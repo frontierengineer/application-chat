@@ -76,11 +76,15 @@ The **Chats + Conversation** deck preset places Chats beside a multi target
 named Chat, which starts empty.
 
 - **Starting a chat** takes one prompt. Under it, where the chat runs and
-  which agent show at once, in the order a person settles them: the worker,
+  which agent show at once, drawn by the Design System's
+  `frontier-session-start`, so they are the same choices, in the same order
+  and words, as in every Application's form that starts a session. They come
+  in the order a person settles them: the worker,
   which decides the rest; the project, none, the chat then working in a folder
   of its own, or one of the projects on that worker, added in the Projects
   view; where in the project; then the runtime, the model and its settings
-  (such as effort), and Permissions: how far the agent acts without asking,
+  (such as effort), the runtime's own options, which every session of the
+  chat starts with, and Permissions: how far the agent acts without asking,
   of the modes the runtime offers, Ask for approval (it asks before every edit
   and command), Auto (it decides what is safe, and asks about the rest, where
   the runtime ties a mode of its agent to it) and Allow everything (it acts

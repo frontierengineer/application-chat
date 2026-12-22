@@ -621,6 +621,21 @@ const drained = async (): Promise<void> => {
   for (let round = 0; round < 20; round += 1) await new Promise((resolve) => setImmediate(resolve));
 };
 
+test('a chat starts with the runtime options chosen, which its record keeps, so a chat resumed on a fresh session starts with them again; options that are not an object of text, numbers and booleans are refused', async () => {
+  const { installation, call } = setup();
+  const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', prompt: 'Fix the flaky test', runtimeOptions: { confined: true, frontierTools: 'open_page' } }));
+  assert.deepEqual(installation.createOptions[0], { runtimeId: 'claude', workerId: 'w1', runtimeOptions: { confined: true, frontierTools: 'open_page' } });
+  assert.deepEqual((installation.store.peek(`chats/${created.chatId}`) as ChatRecord).runtimeOptions, { confined: true, frontierTools: 'open_page' });
+  value(await call('end-chat', { chatId: created.chatId }));
+  value(await call('resume-chat', { chatId: created.chatId }));
+  assert.deepEqual(installation.createOptions[1]?.runtimeOptions, { confined: true, frontierTools: 'open_page' });
+  value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', prompt: 'No options', runtimeOptions: {} }));
+  assert.deepEqual(installation.createOptions[2], { runtimeId: 'claude', workerId: 'w1' }, 'no option chosen names none');
+  for (const runtimeOptions of ['confined', ['confined'], { confined: { deep: true } }, { confined: null }]) {
+    assert.equal(failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w1', runtimeOptions })).field, 'runtimeOptions');
+  }
+});
+
 test('a chat starts in the permission mode chosen, which its record keeps through a change and its ending, so a chat resumed on a fresh session starts in it again', async () => {
   const { installation, call } = setup();
   installation.runtimes[0]!.permissionModes = ['ask', 'auto', 'allow'];

@@ -1,5 +1,6 @@
 import type {
   Failure,
+  FieldValues,
   MethodCallContext,
   PermissionMode,
   PermissionRequest,
@@ -94,6 +95,14 @@ function readModel(value: unknown): RuntimeModelSelection | undefined | null {
   return model.settings === undefined ? { modelId: model.modelId } : { modelId: model.modelId, settings: model.settings as RuntimeModelSelection['settings'] };
 }
 
+function readRuntimeOptions(value: unknown): FieldValues | undefined | null {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'object' || Array.isArray(value)) return null;
+  const options = Object.entries(value);
+  if (!options.every(([, option]) => typeof option === 'string' || typeof option === 'number' || typeof option === 'boolean')) return null;
+  return options.length === 0 ? undefined : Object.fromEntries(options);
+}
+
 async function loadChat(context: MethodCallContext, chatId: unknown): Promise<Answer<{ chat: ChatRecord; revision: string }>> {
   if (typeof chatId !== 'string' || chatId === '') return bad(context, 'chatId', 'error.chat_id_required');
   const entry = await context.store.getJsonEntry<ChatRecord>(chatKey(chatId));
@@ -146,6 +155,7 @@ function sessionOptions(chat: ChatRecord): SessionCreateOptions {
   if (chat.agentDefinitionId) options.agentDefinitionId = chat.agentDefinitionId;
   if (chat.model) options.model = chat.model;
   if (chat.permissionMode) options.permissionMode = chat.permissionMode;
+  if (chat.runtimeOptions) options.runtimeOptions = chat.runtimeOptions;
   return options;
 }
 
@@ -471,6 +481,8 @@ export async function createChat(context: MethodCallContext, input: Record<strin
   if (model === null) return bad(context, 'model', 'error.model_shape');
   const permissionMode = readPermissionMode(input.permissionMode);
   if (permissionMode === null) return bad(context, 'permissionMode', 'error.permission_mode');
+  const runtimeOptions = readRuntimeOptions(input.runtimeOptions);
+  if (runtimeOptions === null) return bad(context, 'runtimeOptions', 'error.runtime_options_shape');
   const projectId = optionalString(input, 'projectId');
   if (projectId === null) return bad(context, 'projectId', 'error.id_text');
   const workspaceId = optionalString(input, 'workspaceId');
@@ -510,6 +522,7 @@ export async function createChat(context: MethodCallContext, input: Record<strin
     model: model ?? null,
     agentDefinitionId: agentDefinitionId ?? null,
     ...(permissionMode !== undefined ? { permissionMode } : {}),
+    ...(runtimeOptions !== undefined ? { runtimeOptions } : {}),
     sessionId: null,
     agentSessionId: null,
     createdAt: since,

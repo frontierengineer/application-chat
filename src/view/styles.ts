@@ -61,7 +61,7 @@ frontier-badge[data-state="running"]::before { animation: chat-pulse var(--chat-
 .below-composer p { margin: 0; font-size: var(--frontier-font-size-small); }
 .below-composer p:empty { display: none; }
 
-/* A new chat: the prompt, then where it runs and which agent, in a strip that wraps, then the rest behind a disclosure. */
+/* A new chat: the prompt, then where it runs and which agent, drawn by Frontier's frontier-session-start, then the rest behind a disclosure. */
 .new-chat form { inline-size: 100%; max-inline-size: 52rem; margin-inline: auto; box-sizing: border-box; padding: var(--frontier-space-8) var(--frontier-space-5); display: grid; gap: var(--frontier-space-4); }
 .new-chat form > :empty { display: none; }
 .new-chat h2 { margin: 0; }
@@ -70,19 +70,6 @@ frontier-badge[data-state="running"]::before { animation: chat-pulse var(--chat-
 /* Every label's row is as tall as the question mark one may hold, so the controls under a row of labels line up. */
 .new-chat .field-label { display: flex; align-items: center; gap: var(--frontier-space-1); min-block-size: var(--frontier-control-height-small); }
 .new-chat .field-label > label { font-weight: 600; font-size: var(--frontier-font-size-small); }
-.new-chat .about { position-area: block-end span-inline-end; margin: var(--frontier-space-1) 0; inset: auto; max-inline-size: 20rem; font-weight: 400; text-transform: none; letter-spacing: normal; font-size: var(--frontier-font-size-small); }
-.new-chat .field small { color: var(--frontier-color-text-muted); }
-/* A picker is never narrower than what its control shows, so a long choice wraps the strip rather than hide its chevron.
-   The pickers fill their line; on the last, the filler after them takes what they leave, so one picker that goes on to
-   a line of its own keeps a picker's width rather than stretch across it. */
-.new-chat .pickers { display: flex; flex-wrap: wrap; gap: var(--frontier-space-3); }
-.new-chat .pickers > .field { flex: 1 1 10.5rem; }
-.new-chat .pickers::after { content: ""; flex: 1000 1 0; }
-.new-chat .pickers select { min-inline-size: max-content; }
-.new-chat input[list]::-webkit-calendar-picker-indicator { display: none !important; }
-.new-chat .readiness { flex-wrap: wrap; align-items: center; }
-.new-chat .readiness p { margin: 0; flex: 1 1 14rem; }
-.new-chat .setup { margin: 0; color: var(--frontier-color-text-muted); font-size: var(--frontier-font-size-small); }
 .new-chat .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--frontier-space-3); }
 .new-chat details.options { background: var(--frontier-color-surface-sunken); border-radius: var(--frontier-radius-large); padding: var(--frontier-space-3) var(--frontier-space-4); }
 .new-chat details.options[open] > summary { margin-block-end: var(--frontier-space-3); }

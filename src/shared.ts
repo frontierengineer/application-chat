@@ -1,4 +1,4 @@
-import type { PermissionMode, PromptContentPart, RuntimeModelSelection, SessionUsage } from '../../application';
+import type { FieldValues, PermissionMode, PromptContentPart, RuntimeModelSelection, SessionUsage } from '../../application';
 
 export const applicationId = 'github.com/frontierengineer/application-chat';
 
@@ -33,6 +33,9 @@ export interface ChatRecord {
   // How far the chat's agent acts without asking the person: every session of the chat starts in it, and a change of
   // its session's is kept here. Absent for a chat started naming none, whose sessions start in Frontier's default.
   permissionMode?: PermissionMode;
+  // The runtime's own options the chat was started with, which every session of it starts with. Absent for a chat
+  // started naming none.
+  runtimeOptions?: FieldValues;
   sessionId: string | null;
   agentSessionId: string | null;
   createdAt: number;
@@ -102,6 +105,8 @@ export interface CreateChatInput {
   agentDefinitionId?: string;
   // One of the runtime's permissionModes; Frontier's default where absent.
   permissionMode?: PermissionMode;
+  // The runtime's own options, keyed by its option keys; each one's default where absent.
+  runtimeOptions?: FieldValues;
   // A new worktree of this project, its branch named from workName, or Frontier's own name without one.
   projectId?: string;
   workName?: string;

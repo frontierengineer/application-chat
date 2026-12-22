@@ -1,6 +1,7 @@
 import type {
   AvailableModel,
   Failure,
+  Field,
   HostRegistration,
   PermissionEvent,
   PermissionMode,
@@ -443,6 +444,8 @@ export interface FakeRuntime {
   reports: Record<string, Omit<RuntimeOnWorker, 'workerId'>>;
   // 'ask' and 'allow' where absent, as a runtime that ties no mode of its agent to 'auto' offers.
   permissionModes?: PermissionMode[];
+  // The runtime's own options; none where absent.
+  options?: Field[];
 }
 
 function permissionModesOf(runtime: FakeRuntime | undefined): PermissionMode[] {
@@ -524,7 +527,7 @@ export class FakeInstallation {
     return {
       id: runtime.id,
       title: runtime.title,
-      options: [],
+      options: runtime.options ?? [],
       permissionModes: [...permissionModesOf(runtime)],
       on: (workerId: string): RuntimeOnWorker | null => {
         const report = runtime.reports[workerId];
