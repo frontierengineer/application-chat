@@ -50,17 +50,29 @@ in such a panel, and what is chosen in it shows in place. The actions open in
 a target of the deck shown, and say why where it has none.
 
 A file the agent named in a chat's conversation, a tool's location, an
-edit's file or an attachment, opens when pressed in the File panel, in a
-target of the same deck, beside the chat. It is keyed by the chat's session
-and the file's path in the directory the session works in, its worktree or its
-folder of its own, and named by that path, so pressing the same file again
-brings its tab forward and moves it to the line pressed. The path the agent
-named, absolute on its worker, is read through the session's files, which
-answer it by its path in that directory. The file shows read-only at the line
-named, with a Reload that reads it again. A released chat's files are read
-through the session it last ran on, which keeps them. A file outside the
-session's directory, a file that is not text, one cut at its first mebibyte
-and a session that was deleted are each said in the panel.
+edit's file or an attachment, opens when pressed in the person's **file
+editor** for it, the one Frontier opens files of that name in, at the line
+named, in a target of the same deck, beside the chat. The path is taken as
+agents write one: absolute on its worker or relative to the directory the
+session works in, its worktree or its folder of its own, with a line after it,
+as `:12`, `:12:5` or `#L12`, and with a drive and backslashes on a worker that
+runs Windows. A file that is gone is said in a toast, and opens nothing.
+
+It opens in the **File** panel instead, read-only at its line, where no file
+editor opens it, where this Frontier has none, and where it lies outside the
+session's directory, which the panel says. That tab is keyed by the chat's
+session and the file's path in the directory, and named by that path, so
+pressing the same file again brings it forward, moves it to the line pressed
+and reads it again, as its Reload does. A file that is not text, one cut at
+its first mebibyte, a session that no longer runs and one that was deleted are
+each said in the panel.
+
+A released chat's files are asked for through the session it last ran on.
+Where its worker no longer answers for that session's files, Chat says to
+resume the chat, whose next session works in the same directory.
+
+No panel of Chat's lists what it opens this way in its `opens`: Frontier never
+puts a panel that lists any in a target, which is where a chat is.
 
 The **Chats + Conversation** deck preset places Chats beside a multi target
 named Chat, which starts empty.

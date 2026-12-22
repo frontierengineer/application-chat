@@ -1226,6 +1226,51 @@ test('a file the agent named opens, when pressed, read-only in a File tab beside
   await page.close();
 });
 
+test('a file the agent named opens, when pressed, in the person\'s File Editor for it, at its line, by its path in the directory the chat works in, and one with no File Editor in a File tab of Chat\'s', {}, async () => {
+  const page = await open('deck', undefined, `${FILES} window.deck.editors = ['.test.ts'];`);
+  await chatInCheckout(page);
+  const sessionId = await page.evaluate<string>('[...window.installation.sessionMap.keys()].at(-1)');
+  const edited = () => page.evaluate<unknown[]>('window.deck.edited.splice(0)');
+  const pressed = async (path: string, line: number | null): Promise<unknown[]> => {
+    await nameFile(page, path, line);
+    await pressNamed(page, path, line);
+    await eventually(async () => (await page.evaluate<number>('window.deck.edited.length')) > 0, `${path} to open in its File Editor`);
+    return edited();
+  };
+  const at = (line?: number) => [{ sessionId, path: 'test/login.test.ts', ...(line === undefined ? {} : { line }) }];
+  assert.deepEqual(await pressed('/repo/test/login.test.ts', 12), at(12), 'an absolute path');
+  assert.deepEqual(await pressed('test/login.test.ts', null), at(), 'a path relative to the directory, with no line');
+  assert.deepEqual(await pressed('./docs/../test/login.test.ts:7:3', null), at(7), 'a line and a column at the path\'s end');
+  assert.deepEqual(await pressed('/repo/test/login.test.ts#L9-L14', null), at(9), 'a range of lines at the path\'s end');
+  await page.locator('[data-part="tool"][data-kind="edit"] [data-part="location"]').first().click();
+  await eventually(async () => (await page.evaluate<number>('window.deck.edited.length')) > 0, 'the edit\'s file to open');
+  assert.deepEqual(await edited(), at(13), 'the file an edit\'s diff names, at the line the edit changed');
+  assert.deepEqual((await tabs(page)).map(({ panelId }) => panelId), ['chat'], 'no File tab of Chat\'s opens beside the File Editor');
+  assert.equal(await page.evaluate<number>('window.toasts.length'), 0);
+
+  await nameFile(page, '/repo/docs/big.log', 1);
+  await pressNamed(page, '/repo/docs/big.log', 1);
+  await fileTab(page).getByText('Shows the first 1 MB of 3 MB.').waitFor();
+  assert.deepEqual((await tabs(page)).map(({ panelId, title }) => `${panelId}:${title}`), ['chat:Fix the flaky login test', 'file:docs/big.log'], 'a file no File Editor opens shows in Chat\'s own');
+  await page.evaluate("window.pressTab('Fix the flaky login test')");
+  await nameFile(page, '/elsewhere/other.test.ts', 3);
+  await pressNamed(page, '/elsewhere/other.test.ts', 3);
+  await fileTab(page).getByText('This file is outside the directory the session works in, so it is not shown here.').waitFor();
+  assert.deepEqual(await edited(), [], 'a file outside the directory is asked of no File Editor');
+  await page.close();
+});
+
+test('a file that is gone, in a directory gone with it, is said where it was pressed, with no tab opened', {}, async () => {
+  const page = await open('deck', undefined, `${FILES} window.deck.editors = ['.test.ts'];`);
+  await chatInCheckout(page);
+  await nameFile(page, '/repo/gone/old.test.ts', 4);
+  await pressNamed(page, '/repo/gone/old.test.ts', 4);
+  assert.deepEqual(await toasted(page), { text: '“old.test.ts” was not opened. Nothing is at gone/old.test.ts.', tone: 'danger', priority: 'high' });
+  assert.deepEqual((await tabs(page)).map(({ panelId }) => panelId), ['chat']);
+  await shot(page, 'deck-file-gone');
+  await page.close();
+});
+
 test('a File tab says where a file cannot be shown: outside the session\'s directory, cut at its first mebibyte, or not text; a Deck with no Target says why nothing opened; and a released chat\'s files still open', {}, async () => {
   const page = await open('deck', undefined, FILES);
   await chatInCheckout(page);
@@ -1252,13 +1297,22 @@ test('a File tab says where a file cannot be shown: outside the session\'s direc
   await page.evaluate("window.pressTab('Fix the flaky login test')");
   await page.evaluate('window.deck.mode = null');
   await pressNamed(page, '/repo/test/login.test.ts');
-  assert.deepEqual(await toasted(page), { text: 'login.test.ts was not opened. This Deck has no Target for Chat to open in.', tone: 'danger' });
+  assert.deepEqual(await toasted(page), { text: '“login.test.ts” was not opened. This Deck has no Target for Chat to open in.', tone: 'danger' });
 
   await page.evaluate("window.deck.mode = 'multi'");
   await page.getByRole('button', { name: 'More' }).click();
   await page.getByRole('menuitem', { name: 'Release', exact: true }).click();
   await page.getByText('Its agent is stopped, and its files stay where it worked.', { exact: false }).waitFor();
-  await page.evaluate(`window.installation.files['/repo/test/login.test.ts'] = 'as the released session left it'`);
+  await pressNamed(page, '/repo/test/login.test.ts');
+  assert.deepEqual(await toasted(page), { text: '“login.test.ts” was not opened. This chat has no running session to read its files through. Resume the chat, then open the file.', tone: 'danger', priority: 'high' }, 'a worker that no longer answers for a released session\'s files leaves the person knowing what to do');
+  await page.evaluate("window.pressTab('assets/logo.png')");
+  await fileTab(page).getByRole('button', { name: 'Reload' }).click();
+  await fileTab(page).getByText('The session that worked on this file is not running, so the file is not shown here.').waitFor();
+  await fileTab(page).getByText('It was released: its Agent is stopped and its conversation kept, to resume on a fresh Session.').waitFor();
+  await said(page, 'a file of a session that ended');
+  await shot(page, 'deck-file-ended');
+  await page.evaluate("window.pressTab('Fix the flaky login test')");
+  await page.evaluate(`window.installation.releasedFilesAnswer = true; window.installation.files['/repo/test/login.test.ts'] = 'as the released session left it'`);
   await pressNamed(page, '/repo/test/login.test.ts');
   await eventually(async () => (await tabs(page)).find((tab) => tab.title === 'test/login.test.ts')?.front === true, 'the file\'s tab to open in front');
   await eventually(async () => (await editorOf(page).count()) === 1 && (await editorOf(page).evaluate((editor) => (editor as HTMLElement & { value: string }).value)) === 'as the released session left it', 'a released chat\'s file read through the session it last ran on');
@@ -1345,8 +1399,8 @@ test('an act of the chat that did not come about is said in a toast that names i
   await page.close();
 });
 
-test('a File tab whose session\'s directory the worker refuses says why in the platform\'s words, not that the file is outside it, and reads it once the worker answers again', {}, async () => {
-  const page = await open('deck', undefined, FILES);
+test('on a Frontier with no File Editors, a File tab whose session\'s directory the worker refuses says why in the platform\'s words, not that the file is outside it, and reads it once the worker answers again', {}, async () => {
+  const page = await open('deck', undefined, `${FILES} window.deck.editors = null;`);
   await chatInCheckout(page);
   await page.evaluate("window.installation.filesUnreachable = 'The directory /repo is gone from Laptop.'");
   await nameFile(page, '/repo/test/login.test.ts');

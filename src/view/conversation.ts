@@ -16,6 +16,7 @@ import type {
   TurnEvent,
   TurnFinishedEvent,
 } from '../../../application';
+import { type Placed, placeOf, refusedItsFiles } from '../link.ts';
 import { type ChatPrompt, type ChatRecord, isPermissionMode, keptUsage, offeredModes, promptText, startsAfresh } from '../shared.ts';
 import { withoutSpoken } from '../spoken.ts';
 import { failedToast, failure } from '../text.ts';
@@ -101,8 +102,8 @@ export interface ConversationHost extends ViewEnvironment {
   setWidth(width: Width): void;
   confirm(title: string, message: string, label: string): Promise<boolean>;
   toast(toast: ToastInput): void;
-  // Opens a file the agent named, in the File panel beside the chat.
-  openFile(session: Session, path: string, line: number | null): Promise<Result<unknown>>;
+  // Opens a file the agent named, beside the chat: in the person's File Editor for it, or in Chat's File panel.
+  openFile(session: Session, file: Placed): Promise<Result<unknown>>;
   // The Surface's microphone and speaker, through the transcriber and synthesizer the person set as main.
   speech: { transcription: SpeechTranscription; synthesis: SpeechSynthesis };
   // The requests the chat's agent holds changed, as this view hears them a few seconds before the Host's record counts them.
@@ -907,12 +908,16 @@ export class Conversation {
     this.reportAction(this.host.t('failed.stop'), answer);
   }
 
-  // A released chat's files are read through the session it last ran on, which keeps them; only a chat this view has
-  // seen no session of has none to read through.
+  // A released chat's files are read through the session it last ran on; where its worker no longer answers for them,
+  // or this view has seen no session of the chat, they are there once the chat is resumed.
   private async openFile(path: string, line: number | null): Promise<void> {
-    const session = this.handle.session() ?? this.lastSession;
-    const opened = session === null ? failure(this.host.t('failed.file_released'), false) : await this.host.openFile(session, path, line);
-    if (!opened.ok) this.reportAction(this.host.t('failed.file', { name: path.split('/').at(-1) || path }), opened);
+    const running = this.handle.session();
+    const session = running ?? this.lastSession;
+    const file = placeOf(session?.directory() ?? '', path, line);
+    const released = failure(this.host.t('failed.file_released'), false);
+    let opened = session === null ? released : await this.host.openFile(session, file);
+    if (!opened.ok && !opened.unavailable && session !== null && running === null && await refusedItsFiles(session)) opened = released;
+    if (!opened.ok) this.reportAction(this.host.t('failed.file', { name: file.path.split(/[\\/]/).at(-1) || file.path }), opened);
   }
 
   private async release(): Promise<void> {

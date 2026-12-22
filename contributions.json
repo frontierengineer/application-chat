@@ -52,7 +52,7 @@
       {
         "id": "file",
         "title": "File",
-        "description": "A file an agent named in a chat, read-only, at the line it named, as it is in the directory the chat's session works in. Opens when a file in a chat's conversation is pressed, its tab named by the file's path.",
+        "description": "A file an agent named in a chat, read-only, at the line it named, as it is in the directory the chat's session works in. Opens when a file in a chat's conversation is pressed that none of your file editors opens, its tab named by the file's path.",
         "icon": [{ "d": "M6 3h8l4 4v14H6z", "kind": "outline" }, { "d": "M14 3v4h4", "kind": "outline" }, { "d": "M9 13h6M9 17h6", "kind": "outline" }],
         "minWidth": 240,
         "minHeight": 160,

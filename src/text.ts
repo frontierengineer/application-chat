@@ -12,7 +12,7 @@ export function failure(message: string, retriable: boolean, field?: string): Fa
   return field === undefined ? { ok: false, message, retriable } : { ok: false, message, retriable, field };
 }
 
-const sentence = (said: string): string => {
+export const sentence = (said: string): string => {
   const trimmed = `${said.trim().charAt(0).toUpperCase()}${said.trim().slice(1)}`;
   return trimmed === '' || /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 };

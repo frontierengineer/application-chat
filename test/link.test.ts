@@ -105,3 +105,26 @@ test('a file opens keyed by its session and path, cut at its start to 200 charac
   assert.equal(fileOfFields({ sessionId: 'session-1', path: '' }), null, 'no file named');
   assert.deepEqual(fileOfFields({ sessionId: 'session-1', path: 'a.ts', line: 0 }), { sessionId: 'session-1', path: 'a.ts', line: null }, 'a line below 1 is none');
 });
+
+test('on a worker that runs Windows, a file named with its drive and backslashes opens by its path in the directory, whatever the case of its letters', async () => {
+  const { placeOf } = await import('../src/link.ts');
+  const directory = 'C:\\Users\\Me\\repo';
+  assert.deepEqual(placeOf(directory, 'C:\\Users\\Me\\repo\\src\\app.ts:12', null), { path: 'src/app.ts', line: 12, inside: true });
+  assert.deepEqual(placeOf(directory, 'c:/users/me/repo/src/app.ts', 3), { path: 'src/app.ts', line: 3, inside: true });
+  assert.deepEqual(placeOf(directory, '/C:/Users/Me/repo/src/app.ts', null), { path: 'src/app.ts', line: null, inside: true }, 'as a file: address gives it');
+  assert.deepEqual(placeOf(directory, 'src\\app.ts', null), { path: 'src/app.ts', line: null, inside: true });
+  assert.deepEqual(placeOf(directory, 'D:\\notes.md:2', null), { path: 'D:\\notes.md', line: 2, inside: false });
+  assert.deepEqual(placeOf('\\\\server\\share\\repo', '\\\\Server\\share\\repo\\a.ts', null), { path: 'a.ts', line: null, inside: true });
+  assert.deepEqual(placeOf('/repo', 'odd\\name.ts', null), { path: 'odd\\name.ts', line: null, inside: true }, 'elsewhere a backslash is part of a name');
+});
+
+test('a path the agent named is placed in the directory the session works in, and a line at its end is read as one', async () => {
+  const { placeOf } = await import('../src/link.ts');
+  assert.deepEqual(placeOf('/repo', '/repository/a.ts', null), { path: '/repository/a.ts', line: null, inside: false }, 'a directory whose name only begins alike');
+  assert.deepEqual(placeOf('/repo', '../other/a.ts:5', null), { path: '/other/a.ts', line: 5, inside: false }, 'a relative path that leaves the directory is named whole');
+  assert.deepEqual(placeOf('/repo/', '/repo//src/./a.ts:0', null), { path: 'src/a.ts', line: null, inside: true }, 'a line below 1 is none');
+  assert.deepEqual(placeOf('/repo', 'a.ts:5', 9), { path: 'a.ts', line: 9, inside: true }, 'the line named beside the path is taken before the one at its end');
+  assert.deepEqual(placeOf('/', '/etc/hosts', null), { path: 'etc/hosts', line: null, inside: true });
+  assert.deepEqual(placeOf('/repo', '/repo', null), { path: '.', line: null, inside: true }, 'the directory itself');
+  assert.deepEqual(placeOf('', '/repo/a.ts:2', null), { path: '/repo/a.ts', line: 2, inside: true }, 'a directory not known yet leaves the path to Frontier');
+});

@@ -47,7 +47,7 @@ const READ_LIMIT = 1024 * 1024;
 // A session's files as its worker reads them: by a path relative to the directory the session works in, or an
 // absolute one inside it, every other path refused; what is answered names the file by its path relative to that
 // directory.
-function fakeFiles(installation: FakeInstallation, directory: () => string) {
+function fakeFiles(installation: FakeInstallation, sessionId: string, directory: () => string) {
   const ok = <T>(value: T): Result<T> => ({ ok: true, value });
   const scoped = (path: string): string | null => {
     const root = directory();
@@ -62,7 +62,10 @@ function fakeFiles(installation: FakeInstallation, directory: () => string) {
     return segments.join('/');
   };
   const outside = (path: string): Failure => notFound(`the path ${path} is outside the session's directory`);
-  const unreachable = (): Failure | null => (installation.filesUnreachable === null ? null : notFound(installation.filesUnreachable));
+  const unreachable = (): Failure | null => {
+    if (installation.filesUnreachable !== null) return notFound(installation.filesUnreachable);
+    return installation.releasedSessions.has(sessionId) && !installation.releasedFilesAnswer ? notFound(`Session ${sessionId} has no Agent on this Worker, so no Workspace of its is here`) : null;
+  };
   // The files under the session's directory, by their paths relative to it.
   const held = (): Record<string, FakeFile> => {
     const root = `${directory()}/`;
@@ -209,7 +212,7 @@ export class FakeSession {
     this.workerId = options.workerId;
     this.createdAt = installation.now();
     this.place = place;
-    this.files = fakeFiles(installation, () => this.place.directory);
+    this.files = fakeFiles(installation, id, () => this.place.directory);
     this.agentId = options.agentSessionId ?? `agent-${id}`;
     this.permissionModeState = options.permissionMode ?? 'allow';
   }
@@ -477,6 +480,8 @@ export class FakeInstallation {
   readonly conversations = new Map<string, FakePlace>();
   // Released sessions, which Frontier keeps, with their files, until they are deleted.
   readonly releasedSessions = new Map<string, FakeSession>();
+  // Whether a released session's files are answered, as the interface says; a worker today refuses them.
+  releasedFilesAnswer = false;
   readonly calls: { method: string; input: unknown }[] = [];
   readonly createOptions: SessionCreateOptions[] = [];
   readonly released: string[] = [];
@@ -629,6 +634,8 @@ export class FakeInstallation {
           // A request its agent held goes with the agent.
           for (const request of [...session.held]) session.settle(request.requestId, 'gone');
           installation.sessionMap.delete(id);
+          session.active = false;
+          session.reason = 'it was released: its Agent is stopped and its conversation kept, to resume on a fresh Session';
           installation.releasedSessions.set(id, session);
           installation.released.push(id);
           installation.changed('session', id, 'removed');

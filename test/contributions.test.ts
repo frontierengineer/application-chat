@@ -40,6 +40,11 @@ test('each panel has a title and an icon of its own, so a person tells them apar
   assert.deepEqual(panels.map((panel) => panel.title), ['Chats', 'Chat', 'Compact chat', 'File']);
 });
 
+test('a panel that opens in a target lists nothing in its opens, as Frontier refuses a target to any that does', () => {
+  const panels = (contributions.surface?.panels ?? []) as readonly { id: string; opens?: readonly string[] }[];
+  assert.deepEqual(panels.filter((panel) => (panel.opens ?? []).length > 0).map((panel) => panel.id), ['chats']);
+});
+
 test('Chat depends on no Application: the runtimes it offers are whichever the installation has', () => {
   assert.equal(contributions.dependencies, undefined);
 });

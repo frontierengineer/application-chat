@@ -105,20 +105,71 @@ export function requestForFile(file: FileShown): OpenRequest {
   return { key: key.length > MOST_KEY ? `${file.sessionId}:${tail(file.path, MOST_KEY - file.sessionId.length - 1)}` : key, values: { ...file }, title: fileTitle(file.path) };
 }
 
-// A path the agent named, as the session's files name it: its directory listed by the path given answers that
-// directory's path relative to the one the session works in, however the worker spells it. Null where the path lies
-// outside that directory, or the worker cannot say.
-async function inDirectory(session: Session, path: string): Promise<string | null> {
-  const cut = path.lastIndexOf('/');
-  const name = path.slice(cut + 1);
-  if (name === '') return null;
-  const listed = await session.files.list({ path: cut < 0 ? '' : path.slice(0, cut) || '/' });
-  if (!listed.ok) return null;
-  return listed.value.path === '' ? name : `${listed.value.path}/${name}`;
+// A path as an agent wrote it, placed in the directory its session works in.
+export interface Placed {
+  // Relative to the directory where the file is inside it, `/` between its parts, and `.` for the directory itself;
+  // whole, as its worker spells it, where it is outside.
+  path: string;
+  line: number | null;
+  inside: boolean;
 }
 
-// From a Chat panel: opens a file the agent named in the File panel, in a Target of the Deck, beside the chat.
-export async function openFile(context: SurfaceContext, session: Session, path: string, line: number | null): Promise<Result<OpenedPanel>> {
-  const relative = await inDirectory(session, path);
-  return context.panels.open('file', requestForFile({ sessionId: session.id, path: relative ?? path, line }));
+// `:12`, `:12:5`, `:12-20`, `#L12` and `#L12-L20`, as agents write a line after a path.
+const LINE = /(?<=[^\\/])(?::(\d+)(?:[:-]\d+)*|#L(\d+)(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$/;
+const DRIVE = /^[A-Za-z]:(?=[\\/])/;
+// A drive's path as a file: address gives it, `/C:/…`.
+const ADDRESSED_DRIVE = /^\/(?=[A-Za-z]:[\\/])/;
+const SHARE = /^\\\\(?=[^\\/])/;
+
+const onWindows = (path: string): boolean => DRIVE.test(path) || SHARE.test(path);
+
+// The parts of a path, `..` taking the one before it.
+function partsOf(path: string, separators: RegExp, from: readonly string[] = []): string[] {
+  const parts = [...from];
+  for (const part of path.split(separators)) {
+    if (part === '..') parts.pop();
+    else if (part !== '' && part !== '.') parts.push(part);
+  }
+  return parts;
+}
+
+// A file an agent named, absolute or relative, with its line beside it or at its end, on a worker of any system. A
+// worker that runs Windows takes either slash and tells no case apart. The directory is empty until Frontier knows it,
+// and the path is then Frontier's to place.
+export function placeOf(directory: string, named: string, line: number | null): Placed {
+  const written = LINE.exec(named);
+  const whole = (written === null ? named : named.slice(0, written.index)).replace(ADDRESSED_DRIVE, '');
+  const at = line ?? Number(written?.[1] ?? written?.[2] ?? 0);
+  const shown = Number.isInteger(at) && at >= 1 ? at : null;
+  if (directory === '') return { path: whole, line: shown, inside: true };
+  const windows = onWindows(directory);
+  const separators = windows ? /[\\/]+/ : /\/+/;
+  const absolute = whole.startsWith('/') || onWindows(whole);
+  const root = partsOf(directory, separators);
+  const parts = partsOf(whole, separators, absolute ? [] : root);
+  const same = (one: string, other: string | undefined): boolean => one === other || (windows && one.toLowerCase() === other?.toLowerCase());
+  if (root.every((part, index) => same(part, parts[index]))) return { path: parts.slice(root.length).join('/') || '.', line: shown, inside: true };
+  if (absolute) return { path: whole, line: shown, inside: false };
+  return { path: windows ? `${SHARE.test(directory) ? '\\\\' : ''}${parts.join('\\')}` : `/${parts.join('/')}`, line: shown, inside: false };
+}
+
+// Whether the worker refuses a session every file, its directory among them, rather than the one asked for: as it does
+// for a session released, or for one whose directory is gone.
+export async function refusedItsFiles(session: Session): Promise<boolean> {
+  const directory = await session.files.list({ path: '' });
+  return !directory.ok && !directory.unavailable && !directory.retriable;
+}
+
+// From a Chat panel: opens a file the agent named, in a target of the deck, beside the chat. It opens in the person's
+// File Editor for it, and in Chat's own File panel where none opens it, where this Frontier has no File Editors, and
+// where it lies outside the directory the session works in, which the File panel says.
+//
+// No panel of Chat's lists 'frontier:file', or the File panel, in its `opens`: a panel that lists any is never itself in
+// a target, which is where every chat is. What a panel in a target opens lands beside it all the same.
+export async function openFile(context: SurfaceContext, session: Session, { path, line, inside }: Placed): Promise<Result<unknown>> {
+  if (inside) {
+    const opened = await context.fileEditors?.open({ sessionId: session.id, path, ...(line === null ? {} : { line }) });
+    if (opened !== undefined && (opened.ok || !opened.unavailable)) return opened;
+  }
+  return context.panels.open('file', requestForFile({ sessionId: session.id, path, line }));
 }

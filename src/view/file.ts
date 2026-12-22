@@ -1,6 +1,6 @@
-import type { PanelContext, PanelValues, WorkspaceFile, WorkspaceFiles } from '../../../application';
-import { type FileShown, fileOfFields, fileTitle } from '../link.ts';
-import { text } from '../text.ts';
+import type { PanelContext, PanelValues, WorkspaceFile } from '../../../application';
+import { type FileShown, fileOfFields, fileTitle, placeOf, refusedItsFiles } from '../link.ts';
+import { sentence, text } from '../text.ts';
 import { ds, h, icon, info } from './dom.ts';
 import { bytes } from './format.ts';
 import { css } from './styles.ts';
@@ -10,17 +10,12 @@ type Shown =
   | { kind: 'reading' }
   | { kind: 'read'; file: WorkspaceFile }
   | { kind: 'none'; reason: 'nothing' | 'outside' | 'not_text' | 'session_gone' }
+  // The session does not run, and its worker answers for none of its files; why it does not, in Frontier's words.
+  | { kind: 'inactive'; reason: string }
   | { kind: 'failed'; message: string };
 
-// A path the agent named that did not resolve to one in the session's directory when it was opened, refused, is outside
-// that directory only where the session's files answer for the directory itself; where they do not, the refusal is
-// the worker's, such as the directory gone from it, and is said in the platform's words.
-async function answers(files: WorkspaceFiles): Promise<boolean> {
-  return (await files.list({ path: '' })).ok;
-}
-
 // A file of the directory a chat's session works in, its worktree or its own folder, read-only, at the line the agent
-// named: what Chat opens when a file in a transcript is pressed. A released session's files are read as well.
+// named: what Chat opens when a file in a transcript is pressed that no File Editor of the person's opens.
 export class FileView {
   private readonly context: PanelContext;
   private readonly root = h('div', { class: 'file-view' });
@@ -77,10 +72,10 @@ export class FileView {
     if (file === null) return { kind: 'none', reason: 'nothing' };
     const session = await this.context.sessions.get(file.sessionId);
     if (!session.ok) return session.unavailable || session.retriable ? { kind: 'failed', message: session.message } : { kind: 'none', reason: 'session_gone' };
-    const files = session.value.files;
-    const read = await files.read({ path: file.path });
+    if (!placeOf(session.value.directory(), file.path, null).inside) return { kind: 'none', reason: 'outside' };
+    const read = await session.value.files.read({ path: file.path });
     if (read.ok) return read.value.text === null ? { kind: 'none', reason: 'not_text' } : { kind: 'read', file: read.value };
-    if (!read.unavailable && !read.retriable && file.path.startsWith('/') && await answers(files)) return { kind: 'none', reason: 'outside' };
+    if (!read.unavailable && !read.retriable && !session.value.isActive() && await refusedItsFiles(session.value)) return { kind: 'inactive', reason: session.value.inactiveReason() ?? read.message };
     return { kind: 'failed', message: read.message };
   }
 
@@ -113,8 +108,8 @@ export class FileView {
     } else if (shown.kind === 'reading') {
       body = h('p', { role: 'status', 'aria-busy': 'true', class: 'file-message' }, t('file.reading'));
     } else {
-      const said = shown.kind === 'failed' ? shown.message : t(`file.${shown.reason}`);
-      body = ds('frontier-stack', { fill: true, justify: 'center' }, ds('frontier-empty', {}, h('p', {}, said)));
+      const said = shown.kind === 'failed' ? [shown.message] : shown.kind === 'inactive' ? [t('file.inactive'), sentence(shown.reason)] : [t(`file.${shown.reason}`)];
+      body = ds('frontier-stack', { fill: true, justify: 'center' }, ds('frontier-empty', {}, ...said.map((each) => h('p', {}, each))));
     }
     this.root.replaceChildren(ds('frontier-stack', { fill: true, gap: '0' }, header, body));
   }

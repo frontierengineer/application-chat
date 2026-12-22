@@ -586,7 +586,7 @@ export class ChatApp {
       },
       // An older Frontier gives no toasts, and the act finishes there all the same.
       toast: (toast) => void this.context.toasts?.show(toast),
-      openFile: (session, path, line) => openFile(this.context, session, path, line),
+      openFile: (session, file) => openFile(this.context, session, file),
       waitingChanged: () => this.queueRedraw(),
     };
   }

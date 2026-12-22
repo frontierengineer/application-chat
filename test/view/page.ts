@@ -95,6 +95,10 @@ const deck = {
   // How many times naming a tab next answers that the Deck could not be kept.
   titlesUnkept: 0,
   closed: [] as string[],
+  // The endings an installed File Editor opens; null where this Frontier opens no files in File Editors.
+  editors: [] as string[] | null,
+  // Each file a File Editor opened, as it was asked for.
+  edited: [] as { sessionId: string; path: string; line?: number }[],
   changeWatchers: [] as ((panels: unknown[]) => void)[],
   minted: 0,
   // What the Target's row of tabs says.
@@ -166,6 +170,19 @@ async function openPanel(type: SurfaceType, panelId: string, request: { key: str
   return answer;
 }
 
+// Frontier's own opening of a file: found through its session's worker first, then in the File Editor for its ending.
+async function openInEditor(request: { sessionId: string; path: string; line?: number }): Promise<unknown> {
+  const session = installation.sessionMap.get(request.sessionId) ?? installation.releasedSessions.get(request.sessionId);
+  if (session === undefined) return { ok: false, retriable: false, field: 'sessionId', message: `There is no session ${request.sessionId}.` };
+  const read = await session.files.read({ path: request.path });
+  installation.reads.pop();
+  if (!read.ok) return { ...read, field: 'path' };
+  if (!(deck.editors ?? []).some((ending) => read.value.path.endsWith(ending))) return { ok: false, unavailable: true, message: `No installed Application has a File Editor for ${read.value.path}` };
+  if (deck.mode === null) return { ok: false, unavailable: true, message: 'This Deck has no Target for Board to open in.' };
+  deck.edited.push(structuredClone(request));
+  return { ok: true, value: { opened: true } };
+}
+
 function surfaceContext(type: SurfaceType, self: Instance): SurfaceContext & { lifecycle: unknown } {
   const ok = { ok: true as const, value: undefined };
   const panelId = self.panelId;
@@ -181,6 +198,7 @@ function surfaceContext(type: SurfaceType, self: Instance): SurfaceContext & { l
     clipboard: { copy: async (text: string) => { clipboard.push(text); return ok; } },
     toasts: { show: async (toast: ToastInput) => { toasts.push(toast); return ok; } },
     cursor: { insertText: async () => ok },
+    ...(deck.editors === null ? {} : { fileEditors: { open: openInEditor } }),
     panels: {
       update: async () => ok,
       open: (openedId: string, request: { key: string; values?: Values; title?: string }) => openPanel(type, openedId, request),
