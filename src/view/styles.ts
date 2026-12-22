@@ -19,25 +19,7 @@ body { overflow: hidden; background: var(--frontier-color-background); }
 .list-pane { background: var(--frontier-color-surface-sunken); border-radius: var(--frontier-radius-none); min-inline-size: 0; }
 .list-pane h1 { font-size: var(--frontier-font-size-heading-3); margin: 0; }
 .list-pane input[type="search"] { inline-size: 100%; box-sizing: border-box; }
-.list-order label { font-size: var(--frontier-font-size-small); color: var(--frontier-color-text-muted); white-space: nowrap; }
-.list-order select { flex: 1; min-inline-size: 0; }
 .main { min-inline-size: 0; min-block-size: 0; background: var(--frontier-color-background); border-radius: var(--frontier-radius-none); }
-
-/* The list of chats, in a group per project or by another of their properties, each group headed by its name. */
-.chat-list, .chat-list ul, .chat-group { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--frontier-space-1); }
-.chat-list > .chat-group:first-child > h2 { margin-block-start: var(--frontier-space-1); }
-.chat-list h2 { font-family: var(--frontier-font-text); font-size: var(--frontier-font-size-caption); text-transform: uppercase; letter-spacing: 0.06em; color: var(--frontier-color-text-muted); margin: var(--frontier-space-4) var(--frontier-space-2) var(--frontier-space-1); }
-.chat-list button.entry {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--frontier-space-2); align-items: center;
-  inline-size: 100%; block-size: auto; padding: var(--frontier-space-2) var(--frontier-space-3);
-  text-align: start; font-weight: inherit; color: inherit; background: transparent;
-  border-radius: var(--frontier-radius-medium);
-}
-.chat-list button.entry:hover { background: var(--frontier-color-hover); }
-.chat-list button.entry[aria-current="true"] { background: var(--frontier-color-selected); }
-.chat-list .entry-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-list .entry-meta { grid-column: 1 / -1; color: var(--frontier-color-text-muted); font-size: var(--frontier-font-size-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.list-empty { margin: 0; padding: var(--frontier-space-2); color: var(--frontier-color-text-muted); font-size: var(--frontier-font-size-small); }
 frontier-badge[data-state="running"]::before { animation: chat-pulse var(--chat-pulse) ease-in-out infinite; }
 
 /* The open chat: its header, the transcript and the composer. */
@@ -108,8 +90,8 @@ frontier-badge[data-state="running"]::before { animation: chat-pulse var(--chat-
 .file-cut, .file-message { margin: 0; padding: var(--frontier-space-2) var(--frontier-space-3); color: var(--frontier-color-text-muted); font-size: var(--frontier-font-size-small); }
 
 /* The compact panel is touched: controls grow to a finger's size. */
-.compact button:not(.entry), .compact select, .compact input, .compact summary { min-block-size: 44px; }
-.compact button:not(.entry) { min-inline-size: 44px; }
+.compact button, .compact select, .compact input, .compact summary { min-block-size: 44px; }
+.compact button { min-inline-size: 44px; }
 .compact .composer { inline-size: calc(100% - 2 * var(--frontier-space-3)); margin-block-end: var(--frontier-space-3); }
 .compact .below-composer { inline-size: calc(100% - 2 * var(--frontier-space-3)); }
 `;

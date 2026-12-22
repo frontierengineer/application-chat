@@ -183,9 +183,9 @@ test('a first chat starts from one prompt, streams its turn, queues, cancels, sw
   assert.equal(created[0]?.method, 'create-chat');
   assert.equal(created[0]?.input.runtimeId, 'github.com/frontierengineer/application-claude-code');
   assert.equal(created[0]?.input.workerId, 'w1');
-  assert.equal(await page.locator('.chat-list .entry-title').first().textContent(), 'Fix the flaky login test');
+  assert.equal(await page.locator('.list-pane [role="option"] [data-part="title"]').first().textContent(), 'Fix the flaky login test');
   await eventually(async () => ((await page.locator('.composer .status').textContent()) ?? '').startsWith('Running'), 'the running clock');
-  assert.equal(await page.locator('.chat-list frontier-badge').first().textContent(), 'Running');
+  assert.equal(await page.locator('.list-pane frontier-list frontier-badge').first().textContent(), 'Running');
 
   await page.evaluate("window.stream('The login test raced the redirect. I made it **wait** for the home page before it checks the user.')");
   await page.getByText('raced the redirect', { exact: false }).waitFor();
@@ -252,10 +252,10 @@ test('a first chat starts from one prompt, streams its turn, queues, cancels, sw
   await page.getByRole('menuitem', { name: 'Release', exact: true }).click();
   await page.getByText('Its agent is stopped, and its files stay where it worked.', { exact: false }).waitFor();
   await eventually(async () => (await chatInstanceValues(page)).sessionId === '', 'the tab to name no session once its chat\'s is released');
-  assert.equal(await page.locator('.chat-list frontier-badge').first().textContent(), 'Released');
+  assert.equal(await page.locator('.list-pane frontier-list frontier-badge').first().textContent(), 'Released');
   await page.getByLabel('Prompt', { exact: true }).fill('Carry on where you stopped');
   await page.getByLabel('Prompt', { exact: true }).press('Enter');
-  await eventually(async () => (await page.locator('.chat-list frontier-badge').first().textContent()) === 'Running', 'the chat to resume');
+  await eventually(async () => (await page.locator('.list-pane frontier-list frontier-badge').first().textContent()) === 'Running', 'the chat to resume');
   const resumedSession = await page.evaluate<string>("(async () => { for (const key of (await window.installation.store.list('chats/')).value) { const chat = (await window.installation.store.getJson(key)).value; if (chat.title === 'Fix the flaky login test') return chat.sessionId; } return ''; })()");
   assert.notEqual(resumedSession, 'session-1', 'the chat resumed on a session of its own');
   await eventually(async () => (await chatInstanceValues(page)).sessionId === resumedSession, 'the tab to name the session its chat resumed on');
@@ -618,10 +618,10 @@ test('a chat whose agent takes long to start shows at once as starting, with its
   await page.getByLabel('Prompt', { exact: true }).press('Enter');
   await page.getByText('Starting the agent.').waitFor({ timeout: 1000 });
   assert.equal(await page.locator('form[aria-label="Send a prompt"] button[type="submit"]').isDisabled(), true, 'nothing more is sent while the agent starts');
-  assert.equal(await page.locator('.chat-list frontier-badge').first().textContent(), 'Starting');
+  assert.equal(await page.locator('.list-pane frontier-list frontier-badge').first().textContent(), 'Starting');
   assert.deepEqual(await page.locator('[data-part="user"]').allTextContents(), ['Review the open pull request'], 'the prompt shows while the agent starts');
   await shot(page, 'deck-starting');
-  await eventually(async () => (await page.locator('.chat-list frontier-badge').first().textContent()) === 'Running', 'the agent to start and run the prompt', 150);
+  await eventually(async () => (await page.locator('.list-pane frontier-list frontier-badge').first().textContent()) === 'Running', 'the agent to start and run the prompt', 150);
   assert.equal(await page.locator('[data-part="user"]').count(), 1);
   await page.close();
 });
@@ -639,7 +639,7 @@ test('a chat whose agent is not open shows what it can, and the whole conversati
   await page.getByText('The agent is not running').waitFor();
   await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).click();
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
-  await page.locator('.chat-list button.entry').first().click();
+  await page.locator('.list-pane [role="option"]').first().click();
   await new Promise((resolve) => setTimeout(resolve, 6000));
   assert.equal(await page.getByText('Only the live conversation shows').count(), 0, 'an agent that is not open is not taken as one that cannot replay');
   await page.evaluate("(() => { const session = window.installation.sessionMap.get('session-1'); session.active = true; session.reason = null; window.installation.changed('session', 'session-1'); })()");
@@ -706,7 +706,7 @@ test('the compact panel shows the list or one chat at a time, with a way back', 
   await shot(page, 'compact-chat');
   await page.getByRole('button', { name: 'Back to chats' }).click();
   await page.getByRole('heading', { name: 'Chats' }).waitFor();
-  assert.equal(await page.locator('.chat-list .entry-title').first().textContent(), 'Check on the nightly build');
+  assert.equal(await page.locator('.list-pane [role="option"] [data-part="title"]').first().textContent(), 'Check on the nightly build');
   await shot(page, 'compact-list');
   const chatId = await page.evaluate<string>("(async () => (await window.installation.store.list('chats/')).value[0].slice('chats/'.length))()");
   await page.evaluate(`window.setPanelValues({ chat: 'not-a-chat' })`);
@@ -739,48 +739,58 @@ const fiveChats = `(async () => {
   ]);
 })()`;
 
-// The list as it is drawn: each group's heading, or '' for a list in no group, and the chats' names in it.
-const listed = (page: Page) => page.locator('.chat-list').evaluate((list) => {
-  const groups = [...list.querySelectorAll(':scope > .chat-group')];
-  const names = (root: Element) => [...root.querySelectorAll('.entry-title')].map((title) => title.textContent ?? '');
-  return groups.length > 0 ? groups.map((group) => [group.querySelector('h2')?.textContent ?? '', ...names(group)]) : [['', ...names(list)]];
+// The list as it is drawn: each group's heading, or '' for a list in no group, and the names in it.
+const listed = (page: Page) => page.locator('.list-pane frontier-list').evaluate((list) => {
+  const groups = [...list.querySelectorAll('[role="group"]')];
+  const names = (root: Element) => [...root.querySelectorAll('[role="option"] [data-part="title"]')].map((title) => title.textContent ?? '');
+  return groups.length > 0 ? groups.map((group) => [document.getElementById(group.getAttribute('aria-labelledby') ?? '')?.textContent ?? '', ...names(group)]) : [['', ...names(list)]];
 });
+const listBy = (page: Page) => page.getByRole('combobox', { name: 'List by', exact: true });
+// What the list says under a name.
+const detailOf = (page: Page, title: string) => page.locator('.list-pane [role="option"]', { has: page.locator('[data-part="title"]', { hasText: title }) }).locator('[data-part="detail"]').textContent();
 
-test('Chats lists its chats in a group per project by default, the chats in no project last, or by when last active or created, or per runtime or worker, as the Surface last chose', {}, async () => {
-  const page = await open('deck', undefined, fiveChats);
+test('Chats lists its chats and the sessions no chat runs in a group per project by default, those in no project last, or by when last active or created, by name, or per runtime or worker, as the Surface last chose', {}, async () => {
+  const page = await open('deck', undefined, `${fiveChats}.then(() => window.installation.context({}).sessions.create({ runtimeId: 'github.com/frontierengineer/application-claude-code', workerId: 'w1' }))`);
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
-  await page.locator('.chat-list .entry-title').first().waitFor();
-  assert.equal(await page.getByLabel('List by', { exact: true }).inputValue(), 'project');
+  await page.locator('.list-pane [role="option"]').first().waitFor();
+  assert.equal(await page.getByRole('listbox', { name: 'Chats', exact: true }).count(), 1, 'the list is the Design System\'s, named Chats');
+  assert.equal(await listBy(page).inputValue(), 'project');
   assert.deepEqual(await listed(page), [
     ['Frontier app', 'Fix the login race', 'Review the release'],
     ['tools', 'Speed up the build'],
-    ['No project', 'Tidy the docs', 'An old question'],
-  ], 'a group per project headed by its name as it is now, or as it was where Frontier no longer knows it, each most recently active first');
-  assert.match((await page.locator('.chat-group').first().locator('.entry-meta').first().textContent()) ?? '', /^Claude Code · fix-login · 1 hr\. ago$/, 'a chat says its branch, not the project its group names');
+    ['No project', 'Claude Code session', 'Tidy the docs', 'An old question'],
+  ], 'a group per project headed by its name as it is now, or as it was where Frontier no longer knows it, each most recently active first, a session no chat runs among them');
+  assert.match((await detailOf(page, 'Fix the login race')) ?? '', /^Claude Code · fix-login · 1 hr\. ago$/, 'a chat says its branch, not the project its group names');
+  assert.match((await detailOf(page, 'Claude Code session')) ?? '', /^Laptop · /, 'a session no chat runs says its worker');
   await said(page, 'the list by project');
   await shot(page, 'deck-list-by-project');
 
-  const order = page.getByLabel('List by', { exact: true });
+  const order = listBy(page);
   await order.selectOption('active');
-  assert.deepEqual(await listed(page), [['', 'Fix the login race', 'Speed up the build', 'Tidy the docs', 'Review the release', 'An old question']], 'most recently active first, in no group');
-  assert.match((await page.locator('.entry-meta').first().textContent()) ?? '', /^Claude Code · Frontier app · fix-login · /, 'in no group a chat names its project');
+  assert.deepEqual(await listed(page), [['', 'Claude Code session', 'Fix the login race', 'Speed up the build', 'Tidy the docs', 'Review the release', 'An old question']], 'most recently active first, in no group');
+  assert.match((await detailOf(page, 'Fix the login race')) ?? '', /^Claude Code · Frontier app · fix-login · /, 'in no group a chat names its project');
   await order.selectOption('created');
-  assert.deepEqual(await listed(page), [['', 'Review the release', 'Speed up the build', 'Tidy the docs', 'Fix the login race', 'An old question']], 'most recently created first');
-  assert.match((await page.locator('.entry-meta').first().textContent()) ?? '', /· 1 hr\. ago$/, 'listed by when created, a chat says when it was created');
+  assert.deepEqual(await listed(page), [['', 'Claude Code session', 'Review the release', 'Speed up the build', 'Tidy the docs', 'Fix the login race', 'An old question']], 'most recently created first');
+  assert.match((await detailOf(page, 'Review the release')) ?? '', /· 1 hr\. ago$/, 'listed by when created, a chat says when it was created');
+  await order.selectOption('title');
+  assert.deepEqual(await listed(page), [['', 'An old question', 'Claude Code session', 'Fix the login race', 'Review the release', 'Speed up the build', 'Tidy the docs']], 'by name, A to Z');
   await order.selectOption('runtime');
-  assert.deepEqual(await listed(page), [['Claude Code', 'Fix the login race', 'Speed up the build', 'An old question'], ['OpenCode', 'Tidy the docs', 'Review the release']]);
-  assert.match((await page.locator('.entry-meta').first().textContent()) ?? '', /^Laptop · Frontier app · fix-login · /, 'in a runtime\'s group a chat names its worker instead');
+  assert.deepEqual(await listed(page), [['Claude Code', 'Claude Code session', 'Fix the login race', 'Speed up the build', 'An old question'], ['OpenCode', 'Tidy the docs', 'Review the release']]);
+  assert.match((await detailOf(page, 'Fix the login race')) ?? '', /^Laptop · Frontier app · fix-login · /, 'in a runtime\'s group a chat names its worker instead');
   await order.selectOption('worker');
-  assert.deepEqual(await listed(page), [['Build server', 'Speed up the build'], ['Laptop', 'Fix the login race', 'Tidy the docs', 'Review the release', 'An old question']]);
+  assert.deepEqual(await listed(page), [['Build server', 'Speed up the build'], ['Laptop', 'Claude Code session', 'Fix the login race', 'Tidy the docs', 'Review the release', 'An old question']]);
   await said(page, 'the list by worker');
   assert.equal(await page.evaluate("window.surfacePreferences.get('listOrder')"), 'worker', 'the Surface keeps the choice');
   await page.getByLabel('Find a chat', { exact: true }).fill('build server');
   assert.deepEqual(await listed(page), [['Build server', 'Speed up the build']], 'a chat is found by its worker too');
+  await page.locator('.list-pane [role="option"]', { hasText: 'Speed up the build' }).press('Enter');
+  await page.locator('.conversation-header h2', { hasText: 'Speed up the build' }).waitFor();
+  await eventually(async () => (await page.locator('.list-pane [role="option"][aria-selected="true"] [data-part="title"]').textContent().catch(() => null)) === 'Speed up the build', 'Enter to open the chat in focus, and the list to mark it');
   await page.close();
 
   const again = await open('deck', undefined, `${fiveChats}.then(() => window.surfacePreferences.set('listOrder', 'created'))`, false);
-  await again.locator('.chat-list .entry-title').first().waitFor();
-  assert.equal(await again.getByLabel('List by', { exact: true }).inputValue(), 'created', 'a view opened on the Surface lists as it last chose');
+  await again.locator('.list-pane [role="option"]').first().waitFor();
+  assert.equal(await listBy(again).inputValue(), 'created', 'a view opened on the Surface lists as it last chose');
   assert.deepEqual(await listed(again), [['', 'Review the release', 'Speed up the build', 'Tidy the docs', 'Fix the login race', 'An old question']]);
   await again.close();
 });
@@ -826,7 +836,7 @@ test('a chat keeps a reading column or fills the width, as the Surface last chos
   assert.equal(await page.evaluate<string>("JSON.stringify(window.surfacePreferences.get('width'))"), '"fill"');
   await shot(page, 'deck-width-fill');
   await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).click();
-  await page.locator('.chat-list button.entry').first().click();
+  await page.locator('.list-pane [role="option"]').first().click();
   await page.getByText('The build bundles each Interface on its own.').waitFor();
   assert.ok((await widths()).transcript > 1000, 'the choice is remembered');
   await page.getByRole('button', { name: 'More' }).click();
@@ -888,29 +898,29 @@ test('a chat pressed in Chats opens as a tab named by the chat; pressed again it
   assert.equal(login, asked.key, 'the chat takes the id its tab was opened on');
   await eventually(async () => JSON.stringify(await tabs(page)) === JSON.stringify([{ panelId: 'chat', key: login, title: 'Fix the flaky login test', front: true }]), 'the tab to be named by the chat it started');
   await eventually(async () => JSON.stringify(await chatInstanceValues(page)) === JSON.stringify({ chat: login, sessionId: 'session-1', new: false }), 'the tab to declare its chat and the chat\'s session');
-  await eventually(async () => (await page.locator('.chat-list button.entry[aria-current="true"] .entry-title').textContent().catch(() => null)) === 'Fix the flaky login test', 'Chats to mark the chat in front');
+  await eventually(async () => (await page.locator('.list-pane [role="option"][aria-selected="true"] [data-part="title"]').textContent().catch(() => null)) === 'Fix the flaky login test', 'Chats to mark the chat in front');
 
   await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).click();
   await eventually(async () => (await tabs(page)).length === 2, 'a second new chat to get a tab of its own');
   await startChat(page, 'Explain the build');
   const build = await chatIdOf(page, 'Explain the build');
   await eventually(async () => JSON.stringify((await tabs(page)).map((tab) => [tab.title, tab.front])) === JSON.stringify([['Fix the flaky login test', false], ['Explain the build', true]]), 'two tabs, each named by its chat');
-  assert.equal(await page.locator('main .chat-list').count(), 0, 'a Chat panel shows one chat and no list');
+  assert.equal(await page.locator('main frontier-list').count(), 0, 'a Chat panel shows one chat and no list');
 
-  const entries = page.locator('.chat-list button.entry');
-  assert.deepEqual(await entries.locator('.entry-title').allTextContents(), ['Explain the build', 'Fix the flaky login test']);
+  const entries = page.locator('.list-pane [role="option"]');
+  assert.deepEqual(await entries.locator('[data-part="title"]').allTextContents(), ['Explain the build', 'Fix the flaky login test']);
   await entries.nth(1).click();
   await page.locator('.conversation-header h2', { hasText: 'Fix the flaky login test' }).waitFor();
   const pressed = (await openedIn(page)).at(-1)!;
   assert.deepEqual({ panelId: pressed.panelId, key: pressed.key, values: pressed.values, title: pressed.title, created: pressed.answer.value?.created },
     { panelId: 'chat', key: login, values: { chat: login, sessionId: 'session-1', new: false }, title: 'Fix the flaky login test', created: false }, 'a chat opens keyed by its id, naming its session, and titled with its name, and the tab already on it comes forward');
   assert.deepEqual((await tabs(page)).map((tab) => [tab.key, tab.front]), [[login, true], [build, false]]);
-  await eventually(async () => (await entries.nth(1).getAttribute('aria-current')) === 'true' && (await entries.nth(0).getAttribute('aria-current')) === null, 'Chats to mark the chat whose tab is in front');
+  await eventually(async () => (await entries.nth(1).getAttribute('aria-selected')) === 'true' && (await entries.nth(0).getAttribute('aria-selected')) === 'false', 'Chats to mark the chat whose tab is in front');
   await shot(page, 'deck-tabs');
 
   await page.evaluate("window.pressTab('Explain the build')");
   await page.locator('.conversation-header h2', { hasText: 'Explain the build' }).waitFor();
-  await eventually(async () => (await entries.nth(0).getAttribute('aria-current')) === 'true', 'Chats to follow the tab the person pressed');
+  await eventually(async () => (await entries.nth(0).getAttribute('aria-selected')) === 'true', 'Chats to follow the tab the person pressed');
   assert.equal(await page.locator('.conversation-header h2').count(), 1, 'each tab shows the chat it was opened on, and none switched');
 
   await page.locator('main').getByRole('button', { name: 'New chat' }).click();
@@ -936,7 +946,7 @@ test('a tab follows its chat\'s name, and one whose chat is removed closes itsel
   await page.getByRole('menuitem', { name: 'Remove', exact: true }).click();
   await eventually(async () => JSON.stringify((await tabs(page)).map((tab) => [tab.title, tab.front])) === JSON.stringify([['Fix the flaky login test', true]]), 'the removed chat\'s tab to close itself, and the other to come forward');
   assert.equal(await page.evaluate<number>('window.deck.closed.length'), 1, 'one tab closed itself');
-  assert.deepEqual(await page.locator('.chat-list .entry-title').allTextContents(), ['Fix the flaky login test']);
+  assert.deepEqual(await page.locator('.list-pane [role="option"] [data-part="title"]').allTextContents(), ['Fix the flaky login test']);
   await page.locator('.conversation-header h2', { hasText: 'Fix the flaky login test' }).waitFor();
   await page.close();
 });
@@ -980,12 +990,12 @@ test('in a single Target what is pressed takes the place of what shows, in the o
   await startChat(page, 'Explain the build');
   const build = await chatIdOf(page, 'Explain the build');
   assert.deepEqual(await tabs(page), [{ panelId: 'chat', key: build, title: 'Explain the build', front: true }]);
-  await page.locator('.chat-list button.entry').nth(1).click();
+  await page.locator('.list-pane [role="option"]').nth(1).click();
   await page.locator('.conversation-header h2', { hasText: 'Fix the flaky login test' }).waitFor();
   assert.deepEqual(await tabs(page), [{ panelId: 'chat', key: login, title: 'Fix the flaky login test', front: true }], 'the panel there was handed the key, the values and the title');
   assert.equal(await page.evaluate<number>("window.deck.instances.filter((instance) => instance.panelId === 'chat').length"), 1);
   assert.equal(await page.evaluate<string>("window.deck.instances.find((instance) => instance.panelId === 'chat').instanceId"), 'instance-2', 'and was not mounted again');
-  await eventually(async () => (await page.locator('.chat-list button.entry[aria-current="true"] .entry-title').textContent().catch(() => null)) === 'Fix the flaky login test', 'Chats to mark it');
+  await eventually(async () => (await page.locator('.list-pane [role="option"][aria-selected="true"] [data-part="title"]').textContent().catch(() => null)) === 'Fix the flaky login test', 'Chats to mark it');
 
   const sessionId = await page.evaluate<string>(`(async () => (await window.installation.store.getJson('chats/' + ${JSON.stringify(build)})).value.sessionId)()`);
   await page.evaluate(`window.setPanelValues({ chat: '', sessionId: ${JSON.stringify(sessionId)} })`);
@@ -1012,7 +1022,7 @@ test('with no Target in its Deck, a Chat panel a person placed shows what is cho
   await startChat(page, 'Check on the nightly build');
   await page.getByRole('button', { name: 'Back to chats' }).click();
   await page.getByRole('heading', { name: 'Chats' }).waitFor();
-  await page.locator('.chat-list button.entry').first().click();
+  await page.locator('.list-pane [role="option"]').first().click();
   await page.locator('.conversation-header h2', { hasText: 'Check on the nightly build' }).waitFor();
   assert.deepEqual(await openedIn(page), [], 'a panel outside every Target opens nothing');
   assert.equal(await page.evaluate<number>('window.deck.instances.length'), 1);
@@ -1338,7 +1348,7 @@ test('real-time talk with no transcriber placed says why, and the toggle stays o
 
 test('a public session no chat runs is told of real time too: the rules with the first turn spoken to it here, the marker with the next', {}, async () => {
   const page = await open('deck', undefined, "window.installation.context({}).sessions.create({ runtimeId: 'github.com/frontierengineer/application-claude-code', workerId: 'w1' })", false);
-  await page.locator('.list-pane').getByRole('button', { name: /Claude Code/ }).click();
+  await page.locator('.list-pane').getByRole('option', { name: 'Claude Code session', exact: true }).click();
   await page.getByRole('button', { name: 'Talk in real time' }).click();
   await page.locator('.realtime-status', { hasText: 'Listening' }).waitFor();
   await speak(page, 'u1', 'What are you doing?');
@@ -1400,7 +1410,7 @@ test('a chat reopened, as after Frontier restarts, shows its last context and co
   const usage = { agentSessionId: 'agent-kept', contextUsed: 48_000, contextWindow: 200_000, costAmount: 0.2, costCurrency: 'USD' };
   const page = await open('compact', undefined, `${released('kept', { usage })}${released('old', {})}${released('left', { usage: { ...usage, agentSessionId: 'agent-before' } })}`);
   const choose = async (id: string) => {
-    await page.getByRole('button', { name: new RegExp(`Chat ${id}`) }).click();
+    await page.getByRole('option', { name: `Chat ${id}`, exact: true }).click();
     await page.getByRole('heading', { name: `Chat ${id}` }).waitFor();
     await drawnFrame(page);
   };

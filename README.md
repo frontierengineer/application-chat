@@ -12,9 +12,11 @@ runtime, worker or project, and start a new one; it fits 240 by 320. It lists
 the chats in a group per project, each headed by the project's name as it is
 now, with the chats in no project in a group after them; or, as the person
 chooses under List by, all of them by when each was last active or was
-created, or in a group per runtime or per worker. In a group the most recently
-active chat comes first, and a chat's line leaves out what its group says. The
-Surface keeps the choice. It opens what is pressed in it, so it is never
+created or by name, or in a group per runtime or per worker. In a group the
+most recently active chat comes first, and a chat's line leaves out what its
+group says. The Surface keeps the choice. The list is the Design System's
+`frontier-list`, so it groups, orders and is worked by keyboard as every
+Application's lists are. It opens what is pressed in it, so it is never
 itself in a target, the area of a deck a person marks for what opens. **Chat**
 shows one chat, its conversation and composer; it needs a keyboard and at
 least 320 by 360 pixels, so a phone with a keyboard shows it. **Compact chat**
@@ -138,8 +140,8 @@ named Chat, which starts empty.
   deleted. The next prompt, or Resume, continues it on a fresh session in the
   same place. Removing a chat releases it and leaves its sessions to be
   deleted by the person, as deleting one may discard work nothing else keeps.
-- **Other sessions**, such as an agent's sub-agents, are listed too, to watch
-  and prompt.
+- **Other sessions**, such as an agent's sub-agents, are listed among the
+  chats, named by their runtime, to watch and prompt.
 - **A request for approval**, which the agent makes under Ask for approval and
   Auto, is drawn by the transcript under the tool call it asks about, with a
   button for each of the agent's options, and while one waits the transcript
