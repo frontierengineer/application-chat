@@ -173,7 +173,7 @@ async function openPanel(type: SurfaceType, panelId: string, request: { key: str
 
 // Frontier's own opening of a file: found through its session's worker first, then in the File Editor for its ending.
 async function openInEditor(request: { sessionId: string; path: string; line?: number }): Promise<unknown> {
-  const session = installation.sessionMap.get(request.sessionId) ?? installation.releasedSessions.get(request.sessionId);
+  const session = installation.sessionMap.get(request.sessionId) ?? installation.endedSessions.get(request.sessionId);
   if (session === undefined) return { ok: false, retriable: false, field: 'sessionId', message: `There is no session ${request.sessionId}.` };
   const read = await session.files.read({ path: request.path });
   installation.reads.pop();

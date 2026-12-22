@@ -1,6 +1,6 @@
 import type { PanelContext, PanelValues, WorkspaceFile } from '../../../application';
-import { type FileShown, fileOfFields, fileTitle, placeOf, refusedItsFiles } from '../link.ts';
-import { sentence, text } from '../text.ts';
+import { type FileShown, fileOfFields, fileTitle, placeOf } from '../link.ts';
+import { text } from '../text.ts';
 import { ds, h, icon, info } from './dom.ts';
 import { bytes } from './format.ts';
 import { css } from './styles.ts';
@@ -10,12 +10,11 @@ type Shown =
   | { kind: 'reading' }
   | { kind: 'read'; file: WorkspaceFile }
   | { kind: 'none'; reason: 'nothing' | 'outside' | 'not_text' | 'session_gone' }
-  // The session does not run, and its worker answers for none of its files; why it does not, in Frontier's words.
-  | { kind: 'inactive'; reason: string }
   | { kind: 'failed'; message: string };
 
 // A file of the directory a chat's session works in, its worktree or its own folder, read-only, at the line the agent
-// named: what Chat opens when a file in a transcript is pressed that no File Editor of the person's opens.
+// named: what Chat opens when a file in a transcript is pressed that no File Editor of the person's opens. An ended
+// session's files are read as well.
 export class FileView {
   private readonly context: PanelContext;
   private readonly root = h('div', { class: 'file-view' });
@@ -75,7 +74,6 @@ export class FileView {
     if (!placeOf(session.value.directory(), file.path, null).inside) return { kind: 'none', reason: 'outside' };
     const read = await session.value.files.read({ path: file.path });
     if (read.ok) return read.value.text === null ? { kind: 'none', reason: 'not_text' } : { kind: 'read', file: read.value };
-    if (!read.unavailable && !read.retriable && !session.value.isActive() && await refusedItsFiles(session.value)) return { kind: 'inactive', reason: session.value.inactiveReason() ?? read.message };
     return { kind: 'failed', message: read.message };
   }
 
@@ -109,7 +107,6 @@ export class FileView {
       body = h('p', { role: 'status', 'aria-busy': 'true', class: 'file-message' }, t('file.reading'));
     } else {
       const [heading, said] = shown.kind === 'failed' ? [t('file.failed'), shown.message]
-        : shown.kind === 'inactive' ? [t('file.inactive'), sentence(shown.reason)]
         : [t(`file.${shown.reason}`), null];
       body = ds('frontier-stack', { fill: true, justify: 'center' }, ds('frontier-empty', {}, icon('file'), h('h2', {}, heading), said === null ? null : h('p', {}, said)));
     }

@@ -91,7 +91,7 @@
       {
         "id": "prompt-chat",
         "title": "Send to a chat",
-        "description": "Sends a prompt to a chat's agent, resuming the chat first if it was released. The prompt waits its turn while the agent is busy.",
+        "description": "Sends a prompt to a chat's agent, resuming the chat first if it was ended. The prompt waits its turn while the agent is busy.",
         "input": [
           { "type": "select", "key": "chat", "label": "Chat", "required": true, "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "chats" }, "emptyHint": "There are no chats yet." },
           { "type": "text", "key": "prompt", "label": "Prompt", "required": true }
@@ -99,7 +99,7 @@
       },
       {
         "id": "release-chat",
-        "title": "Release chat",
+        "title": "End chat",
         "description": "Stops a chat's agent. The conversation and the files where it worked are kept, and the next prompt resumes it.",
         "input": [
           { "type": "select", "key": "chat", "label": "Chat", "required": true, "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "chats" }, "emptyHint": "There are no chats yet." }
@@ -142,12 +142,12 @@
       {
         "id": "prompt-chat",
         "title": "Prompt chat",
-        "description": "Sends a prompt to a chat's agent. A released chat, or one whose session ended, is resumed first on a fresh session that continues the same conversation. A prompt sent while a turn runs is queued, the latest replacing any earlier queued one. Input: chatId (string), prompt (a string or prompt content parts), spoken (boolean, default false): true when the person said it in real time, so its agent is told that its reply is read aloud, with the rules for that on the first such turn of its conversation; wait (boolean, default true): false answers at once when the chat must start again, with sessionId and turnId null, and sends the prompt once its agent runs. Answers { sessionId, turnId, queued }."
+        "description": "Sends a prompt to a chat's agent. An ended chat, or one whose session ended, is resumed first on a fresh session that continues the same conversation. A prompt sent while a turn runs is queued, the latest replacing any earlier queued one. Input: chatId (string), prompt (a string or prompt content parts), spoken (boolean, default false): true when the person said it in real time, so its agent is told that its reply is read aloud, with the rules for that on the first such turn of its conversation; wait (boolean, default true): false answers at once when the chat must start again, with sessionId and turnId null, and sends the prompt once its agent runs. Answers { sessionId, turnId, queued }."
       },
       {
         "id": "resume-chat",
         "title": "Resume chat",
-        "description": "Starts a released chat again on a fresh session that continues its conversation, in the workspace of its project, or the folder of its own, it worked in before, and in the permission mode its last session ran in. Does nothing to a chat that is running. Input: chatId (string), wait (boolean, default true): false answers at once, with sessionId null, and starts it in the background. Answers { sessionId }."
+        "description": "Starts an ended chat again on a fresh session that continues its conversation, in the workspace of its project, or the folder of its own, it worked in before, and in the permission mode its last session ran in. Does nothing to a chat that is running. Input: chatId (string), wait (boolean, default true): false answers at once, with sessionId null, and starts it in the background. Answers { sessionId }."
       },
       {
         "id": "settle-start",
@@ -155,19 +155,24 @@
         "description": "Ends a start that Frontier stopped under, which would otherwise leave the chat starting for ever: the chat runs where its session is there and was sent its prompt, and otherwise says it did not start, its prompt's words kept to send again. Leaves a start that still runs. Chat's own views call it. Input: chatId (string). Answers { starting }, true while the start still runs."
       },
       {
+        "id": "end-chat",
+        "title": "End chat",
+        "description": "Stops a chat's agent and ends its session, keeping the conversation and the files where it worked so the chat can resume. Input: chatId (string). Answers { ended }, false when it was not running."
+      },
+      {
         "id": "release-chat",
-        "title": "Release chat",
-        "description": "Stops a chat's agent and ends its session, keeping the conversation and the files where it worked so the chat can resume. Input: chatId (string). Answers { released }, false when it was not running."
+        "title": "End chat, by its older name",
+        "description": "The older name of end-chat, the same in every way but its answer's word. Input: chatId (string). Answers { released }."
       },
       {
         "id": "remove-chat",
         "title": "Remove chat",
-        "description": "Releases a chat and removes it from Chat. Its session, with the worktree or folder it worked in, and the agent's own record of the conversation stay until that session is deleted. Input: chatId (string). Answers { removed: true }."
+        "description": "Ends a chat and removes it from Chat. Its session, with the worktree or folder it worked in, and the agent's own record of the conversation stay until that session is deleted. Input: chatId (string). Answers { removed: true }."
       },
       {
         "id": "list-chats",
         "title": "List chats",
-        "description": "Every chat in Chat, most recently prompted first, each with its id, title, runtimeId, workerId, project ({ projectId, title, workspaceId, branch, workName }, or null for a chat in a folder of its own), model, permissionMode (absent when the chat named none), sessionId (null when released), agentSessionId, createdAt, lastPromptAt and releasedAt. Input: none. Answers { chats }."
+        "description": "Every chat in Chat, most recently prompted first, each with its id, title, runtimeId, workerId, project ({ projectId, title, workspaceId, branch, workName }, or null for a chat in a folder of its own), model, permissionMode (absent when the chat named none), sessionId (null when ended), agentSessionId, createdAt, lastPromptAt, endedAt (null while it runs) and releasedAt, endedAt's older name. Input: none. Answers { chats }."
       }
     ]
   }

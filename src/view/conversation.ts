@@ -17,7 +17,7 @@ import type {
   TurnFinishedEvent,
   SurfaceContext,
 } from '../../../application';
-import { type Placed, placeOf, refusedItsFiles } from '../link.ts';
+import { type Placed, placeOf } from '../link.ts';
 import { type ChatPrompt, type ChatRecord, isPermissionMode, keptUsage, offeredModes, promptText, startsAfresh } from '../shared.ts';
 import { withoutSpoken } from '../spoken.ts';
 import { failedToast, failure } from '../text.ts';
@@ -80,7 +80,7 @@ export interface ChatHandle {
   keepPermissionMode: ((mode: PermissionMode) => Promise<Result>) | null;
   // spoken when the person said it in real time, so the agent is told its reply is read aloud.
   prompt(prompt: ChatPrompt, spoken: boolean): Promise<Result<{ turnId: string | null; queued: boolean }>>;
-  release(): Promise<Result>;
+  end(): Promise<Result>;
   resume: (() => Promise<Result>) | null;
   rename: ((title: string) => Promise<Result>) | null;
   remove: (() => Promise<Result>) | null;
@@ -135,7 +135,7 @@ export class Conversation {
   private subscriptions: Subscription[] = [];
   // undefined until the first bind, so a chat with no session yet is drawn too.
   private boundSessionId: string | null | undefined = undefined;
-  // The last session this view was bound to, which keeps its files once it is released.
+  // The last session this view was bound to, which keeps its files once it is ended.
   private lastSession: Session | null = null;
   private replayUnavailable = false;
   // History answered unavailable once; a second answer with no turn running means the agent cannot replay.
@@ -583,7 +583,7 @@ export class Conversation {
     this.metaElement.textContent = this.handle.meta();
     this.badges.replaceChildren(stateBadge(this.state(session)), this.metaElement);
     const width = this.host.width() === 'fill' ? 'width-column' : 'width-fill';
-    const values = [this.handle.rename ? 'rename' : '', session ? 'release' : this.handle.resume ? 'resume' : '', width, this.handle.remove ? 'remove' : ''].filter(Boolean);
+    const values = [this.handle.rename ? 'rename' : '', session ? 'end' : this.handle.resume ? 'resume' : '', width, this.handle.remove ? 'remove' : ''].filter(Boolean);
     // The menu is drawn again only when its items change, so a redraw never closes it under the person's pointer.
     if (values.join(' ') !== this.menuItems || this.menu === null) {
       this.menuItems = values.join(' ');
@@ -611,7 +611,7 @@ export class Conversation {
       menu.addEventListener('frontier-select', (event) => {
         const value = (event as CustomEvent<{ value: string }>).detail?.value;
         if (value === 'rename') void this.rename();
-        else if (value === 'release') void this.release();
+        else if (value === 'end') void this.end();
         else if (value === 'resume') void this.resume();
         else if (value === 'remove') void this.remove();
         else if (value === 'width-fill' || value === 'width-column') this.setWidth(value === 'width-fill' ? 'fill' : 'column');
@@ -763,7 +763,7 @@ export class Conversation {
     } else if (!starting && this.handle.record?.startFailure && (!session || session.isActive())) {
       notices.push({ tone: 'danger', title: t('notice.start_failed_title'), text: this.handle.record.startFailure, ...(this.handle.resume && !session ? { action: { label: t('notice.try_again'), said: t('info.try_again_start'), run: () => void this.resume() } } : {}) });
     } else if (!starting && !session && this.handle.record?.releasedAt) {
-      notices.push({ tone: 'info', title: t('notice.released_title'), text: t('notice.released'), ...(this.handle.resume ? { action: { label: t('conversation.resume'), said: t('info.resume'), run: () => void this.resume() } } : {}) });
+      notices.push({ tone: 'info', title: t('notice.ended_title'), text: t('notice.ended'), ...(this.handle.resume ? { action: { label: t('conversation.resume'), said: t('info.resume'), run: () => void this.resume() } } : {}) });
     }
     if (!starting && session && !session.isActive()) notices.push({ tone: 'warning', title: t('notice.inactive_title'), text: session.inactiveReason() ?? t('notice.inactive') });
     if (this.replayUnavailable) notices.push({ tone: 'info', title: t('notice.no_replay_title'), text: t('notice.no_replay') });
@@ -919,20 +919,17 @@ export class Conversation {
     this.reportAction(this.host.t('failed.stop'), answer);
   }
 
-  // A released chat's files are read through the session it last ran on; where its worker no longer answers for them,
-  // or this view has seen no session of the chat, they are there once the chat is resumed.
+  // An ended chat's files are read through the session it last ran on, which keeps them; only a chat this view has
+  // seen no session of has none to read through.
   private async openFile(path: string, line: number | null): Promise<void> {
-    const running = this.handle.session();
-    const session = running ?? this.lastSession;
+    const session = this.handle.session() ?? this.lastSession;
     const file = placeOf(session?.directory() ?? '', path, line);
-    const released = failure(this.host.t('failed.file_released'), false);
-    let opened = session === null ? released : await this.host.openFile(session, file);
-    if (!opened.ok && !opened.unavailable && session !== null && running === null && await refusedItsFiles(session)) opened = released;
+    const opened = session === null ? failure(this.host.t('failed.file_ended'), false) : await this.host.openFile(session, file);
     if (!opened.ok) this.reportAction(this.host.t('failed.file', { name: file.path.split(/[\\/]/).at(-1) || file.path }), opened);
   }
 
-  private async release(): Promise<void> {
-    this.reportAction(this.titled('failed.release'), await this.handle.release());
+  private async end(): Promise<void> {
+    this.reportAction(this.titled('failed.end'), await this.handle.end());
   }
 
   private async resume(): Promise<void> {

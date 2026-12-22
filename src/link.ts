@@ -153,13 +153,6 @@ export function placeOf(directory: string, named: string, line: number | null): 
   return { path: windows ? `${SHARE.test(directory) ? '\\\\' : ''}${parts.join('\\')}` : `/${parts.join('/')}`, line: shown, inside: false };
 }
 
-// Whether the worker refuses a session every file, its directory among them, rather than the one asked for: as it does
-// for a session released, or for one whose directory is gone.
-export async function refusedItsFiles(session: Session): Promise<boolean> {
-  const directory = await session.files.list({ path: '' });
-  return !directory.ok && !directory.unavailable && !directory.retriable;
-}
-
 // From a Chat panel: opens a file the agent named, in a target of the deck, beside the chat. It opens in the person's
 // File Editor for it, and in Chat's own File panel where none opens it, where this Frontier has no File Editors, and
 // where it lies outside the directory the session works in, which the File panel says.
