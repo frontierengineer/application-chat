@@ -51,7 +51,6 @@ frontier-badge[data-state="running"]::before { animation: chat-pulse var(--chat-
 .notices > [role] strong { display: block; }
 
 .transcript { inline-size: 100%; max-inline-size: 860px; margin-inline: auto; box-sizing: border-box; min-block-size: 100%; }
-.attachment { display: inline-flex; gap: var(--frontier-space-1); align-items: center; background: var(--frontier-color-fill); border-radius: var(--frontier-radius-medium); padding: var(--frontier-space-1) var(--frontier-space-2); font-size: var(--frontier-font-size-small); max-inline-size: 100%; }
 .jump { position: sticky; inset-block-end: var(--frontier-space-2); align-self: center; box-shadow: var(--frontier-shadow-overlay); }
 .transcript > frontier-empty { margin-block: auto; }
 .transcript > frontier-empty[hidden] { display: none; }
@@ -59,8 +58,7 @@ frontier-badge[data-state="running"]::before { animation: chat-pulse var(--chat-
 .composer { inline-size: calc(100% - 2 * var(--frontier-space-5)); max-inline-size: 860px; margin: var(--frontier-space-2) auto var(--frontier-space-5); box-sizing: border-box; }
 .composer:focus-within { box-shadow: var(--frontier-shadow-raised), 0 0 0 2px var(--frontier-color-focus-ring); }
 .composer textarea { border: none; background: transparent; box-shadow: none; outline: none; resize: none; padding: 0; min-block-size: calc(var(--frontier-line-height-body) * 2em); max-block-size: 40vh; inline-size: 100%; }
-.composer .chips:empty { display: none; }
-.composer .chips { display: flex; flex-wrap: wrap; gap: var(--frontier-space-2); }
+.chips:empty { display: none; }
 .composer .status { color: var(--frontier-color-text-muted); font-size: var(--frontier-font-size-small); display: inline-flex; gap: var(--frontier-space-2); align-items: center; min-inline-size: 0; }
 .composer select { inline-size: auto; max-inline-size: 14rem; }
 /* A chat keeps a reading column unless the person chose the full width. */
@@ -81,7 +79,6 @@ frontier-badge[data-state="running"]::before { animation: chat-pulse var(--chat-
 .new-chat form { inline-size: 100%; max-inline-size: 52rem; margin-inline: auto; box-sizing: border-box; padding: var(--frontier-space-8) var(--frontier-space-5); display: grid; gap: var(--frontier-space-4); }
 .new-chat form > :empty { display: none; }
 .new-chat h2 { margin: 0; }
-.new-chat .lead { margin: 0; color: var(--frontier-color-text-muted); }
 .new-chat textarea { inline-size: 100%; min-block-size: 7em; box-sizing: border-box; }
 .new-chat .field { display: grid; gap: var(--frontier-space-1); align-content: start; }
 /* Every label's row is as tall as the question mark one may hold, so the controls under a row of labels line up. */

@@ -1,4 +1,5 @@
 import type {
+  AttachmentPart,
   AvailableModelVersion,
   Field,
   PermissionEvent,
@@ -18,11 +19,12 @@ import type {
 import { type ChatPrompt, type ChatRecord, isPermissionMode, keptUsage, offeredModes, promptText, startsAfresh } from '../shared.ts';
 import { withoutSpoken } from '../spoken.ts';
 import { failedToast, failure } from '../text.ts';
-import { type Attachment, buildPrompt } from './attachments.ts';
+import { type Attachment, buildPrompt } from '../attachments.ts';
+import { attachmentsOf, drawChips, takeFiles } from './attaching.ts';
 import { stateBadge, stateOf, type State } from './app.ts';
 import { ds, h, icon, info, say } from './dom.ts';
 import type { ViewEnvironment } from './environment.ts';
-import { bytes, clock } from './format.ts';
+import { clock } from './format.ts';
 import { Realtime, type RealtimeState } from './realtime.ts';
 import { KnownUsage } from './usage.ts';
 
@@ -85,8 +87,9 @@ export interface ConversationHost extends ViewEnvironment {
   layout: 'wide' | 'compact';
   back(): void;
   newChat(): void;
-  // The prompt a chat was started with, shown at once until the transcript holds it.
+  // The prompt a chat was started with, shown at once until the transcript holds it, and the files it went with.
   pending(key: string): string | null;
+  pendingFiles(key: string): readonly Attachment[];
   settled(key: string): void;
   runtimeTitle(runtimeId: string): string;
   draft(key: string): string;
@@ -106,6 +109,13 @@ export interface ConversationHost extends ViewEnvironment {
 }
 
 export type Width = 'column' | 'fill';
+
+// A file of a prompt not yet in the agent's transcript, as the transcript draws a file attached to a turn.
+function shownPart(file: Attachment): AttachmentPart {
+  if (file.type.startsWith('image/')) return { type: 'image', data: file.data, mimeType: file.type, uri: null };
+  if (file.type.startsWith('audio/')) return { type: 'audio', data: file.data, mimeType: file.type };
+  return { type: 'resource_blob', uri: `file:///${encodeURIComponent(file.name)}`, blob: file.data, mimeType: file.type || 'application/octet-stream' };
+}
 
 type Notice = { tone: 'info' | 'warning' | 'danger'; title: string; text: string; action?: { label: string; said: string; run: () => void } } | null;
 
@@ -130,6 +140,10 @@ export class Conversation {
   // Whether the session's requests were heard since the view began to follow it; until then the Host's record counts them.
   private permissionsHeard = false;
   private attachments: Attachment[] = [];
+  // Whether the first prompt the agent did not take is back in the composer.
+  private unsentTaken = false;
+  // The files the chips show, by name and size.
+  private chipsDrawn = '';
   private ticker = 0;
   private reloadTimer = 0;
   private sending = false;
@@ -151,6 +165,8 @@ export class Conversation {
   private readonly column = ds('frontier-stack', { class: 'transcript', padding: '5', gap: '4' });
   // The prompt a chat was started with, drawn as its turn until the agent's own transcript holds it.
   private shownPrompt: string | null = null;
+  // Whether files were drawn with that prompt: they stand for the agent's own, which follow its turn's start.
+  private filesShown = false;
   private fed = false;
   private readonly usage = new KnownUsage();
   // The conversation the usage is of, by the agent's own id, or the session's where the agent had given none.
@@ -161,7 +177,7 @@ export class Conversation {
   private stuck = true;
   private readonly jump = h('button', { type: 'button', class: 'jump', 'data-size': 'small', hidden: true });
   private readonly textarea = h('textarea', { rows: '2' });
-  private readonly chips = h('div', { class: 'chips' });
+  private readonly chips = ds('frontier-row', { wrap: true, gap: '2', class: 'chips' });
   private readonly choices = ds('frontier-row', { wrap: true, gap: '2' });
   private readonly status = h('span', { class: 'status', 'aria-live': 'polite' });
   private readonly sendButton = h('button', { type: 'submit', 'data-variant': 'primary' });
@@ -257,23 +273,7 @@ export class Conversation {
       this.autosize();
       this.host.saveDraft(this.handle.key, this.textarea.value);
     });
-    this.textarea.addEventListener('paste', (event) => {
-      const files = [...(event.clipboardData?.files ?? [])];
-      if (files.length > 0) {
-        event.preventDefault();
-        void this.addFiles(files);
-      }
-    });
-    this.composer.addEventListener('dragover', (event) => {
-      event.preventDefault();
-      this.composer.classList.add('dragging');
-    });
-    this.composer.addEventListener('dragleave', () => this.composer.classList.remove('dragging'));
-    this.composer.addEventListener('drop', (event) => {
-      event.preventDefault();
-      this.composer.classList.remove('dragging');
-      void this.addFiles([...(event.dataTransfer?.files ?? [])]);
-    });
+    takeFiles(this.composer, this.textarea, (files) => void this.addFiles(files));
     this.attachButton.addEventListener('click', () => this.fileInput.click());
     this.realtimeButton.addEventListener('click', () => {
       if (this.realtime.on) this.realtime.stop();
@@ -321,9 +321,29 @@ export class Conversation {
     // An agent that opens again, as after its worker restarts, can replay what it could not while closed.
     else if (session && active && !this.wasActive && (this.replayUnavailable || this.historyProblem !== null || this.replayDoubted)) void this.loadHistory(session);
     this.wasActive = active;
+    this.takeUnsent();
     this.drawHeader();
     this.drawNotices();
     this.drawComposer();
+  }
+
+  // A first prompt its agent did not take comes back to the composer, once: its words where the person has written
+  // none, the files this view still holds, and why nothing was sent. The turn shown for it goes, as none was sent.
+  private takeUnsent(): void {
+    const unsent = this.handle.record?.unsent ?? null;
+    if (unsent === null || this.unsentTaken) return;
+    this.unsentTaken = true;
+    const t = this.host.t;
+    this.attachments.push(...this.host.pendingFiles(this.handle.key));
+    this.host.settled(this.handle.key);
+    if (this.textarea.value.trim() === '') {
+      this.textarea.value = unsent.prompt;
+      this.host.saveDraft(this.handle.key, unsent.prompt);
+      this.autosize();
+    }
+    this.problem.textContent = t('composer.refused', { kinds: unsent.kinds.map((kind) => t(`composer.kind_${kind}`)).join(', '), names: unsent.refused.join(', ') });
+    if (this.shownPrompt !== null && !this.fed) this.transcript.replay(this.usage.history([]));
+    this.drawPending();
   }
 
   dispose(): void {
@@ -484,7 +504,10 @@ export class Conversation {
     if (drawn?.type === 'turn_start' && this.shownPrompt !== null && drawn.userPrompt.trim() === this.shownPrompt.trim()) {
       this.shownPrompt = null;
       this.host.settled(this.handle.key);
+    } else if (drawn?.type === 'attachment' && drawn.channel === 'user' && this.filesShown) {
+      this.fed = true;
     } else if (drawn !== null) {
+      this.filesShown = false;
       this.transcript.apply(drawn);
       this.fed = true;
     }
@@ -508,12 +531,16 @@ export class Conversation {
     const starting = this.handle.record?.starting?.prompt ?? null;
     const pending = this.host.pending(this.handle.key) ?? (starting === null ? null : promptText(starting));
     this.shownPrompt = null;
+    this.filesShown = false;
     if (pending !== null && this.fed) {
       // The history holds this prompt once the agent took it, and then it is the history's own turn.
       this.host.settled(this.handle.key);
     } else if (pending !== null) {
       this.shownPrompt = pending;
       this.transcript.apply({ type: 'turn_start', userPrompt: pending, turnId: null, timestamp: null });
+      const files = this.host.pendingFiles(this.handle.key);
+      for (const content of files.map(shownPart)) this.transcript.apply({ type: 'attachment', channel: 'user', content, timestamp: null });
+      this.filesShown = files.length > 0;
     }
     this.empty.hidden = this.fed || this.shownPrompt !== null;
   }
@@ -771,17 +798,19 @@ export class Conversation {
     this.sendButton.setAttribute('aria-label', turn ? t('composer.queue') : t('composer.send'));
     this.sendButton.title = turn ? t('composer.queue') : t('composer.send');
     say(this.sendButton, turn ? t('composer.queue') : t('composer.send'), turn ? t('info.queue') : t('info.send'));
-    this.chips.replaceChildren(...this.attachments.map((file, index) => h('span', { class: 'attachment' },
-      `${file.name} · ${bytes(file.data.length, this.host.language)}`,
-      h('button', { type: 'button', 'data-variant': 'ghost', 'data-size': 'small', 'aria-label': t('composer.remove_attachment', { name: file.name }), ...info(t('composer.remove_attachment', { name: file.name }), t('info.remove_attachment')), onclick: () => {
-        this.attachments.splice(index, 1);
-        this.drawComposer();
-      } }, icon('delete')),
-    )));
+    this.drawChips();
+  }
+
+  // Drawn again only when the files change, so a redraw for a turn never takes the keyboard off a chip.
+  private drawChips(): void {
+    const drawn = this.attachments.map((file) => `${file.name} ${file.data.length}`).join('\n');
+    if (drawn === this.chipsDrawn) return;
+    this.chipsDrawn = drawn;
+    drawChips(this.chips, this.attachments, this.host.language, this.host.t, () => this.drawComposer(), this.attachButton);
   }
 
   private async addFiles(files: File[]): Promise<void> {
-    for (const file of files) this.attachments.push({ name: file.name, type: file.type, data: new Uint8Array(await file.arrayBuffer()) });
+    this.attachments.push(...await attachmentsOf(files));
     this.problem.textContent = '';
     this.drawComposer();
   }

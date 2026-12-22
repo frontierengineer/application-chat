@@ -40,6 +40,9 @@ export interface ChatRecord {
   starting?: { since: number; prompt: ChatPrompt | null } | null;
   // Why the agent last failed to start, in the runtime's or Frontier's words; null when it started.
   startFailure?: string | null;
+  // The first prompt, not sent because its agent does not take files attached to it: its words, and the names and
+  // kinds of the files refused, never the files. null or absent once a prompt is sent, or when nothing was refused.
+  unsent?: UnsentPrompt | null;
   // Where the agent was sent the rules for real time: its own id for the conversation, and the most context it has
   // reported since, as a fall well below that is a compaction, which may have lost them. null or absent when the next
   // spoken turn is to carry them.
@@ -55,6 +58,20 @@ export interface ChatUsage extends SessionUsage {
 }
 
 export type ChatPrompt = string | readonly PromptContentPart[];
+
+// kinds are 'image', 'audio' or 'file', as the composer names what an agent does not take.
+export interface UnsentPrompt {
+  prompt: string;
+  refused: string[];
+  kinds: string[];
+}
+
+// A file attached to a prompt, as a view hands it over.
+export interface ChatAttachment {
+  name: string;
+  type: string;
+  data: Uint8Array;
+}
 
 export interface CreateChatInput {
   // The id the chat takes, chosen by a view that opened its tab first; one is made when absent.
@@ -72,6 +89,8 @@ export interface CreateChatInput {
   // Or this workspace of a project, shared: the project's own checkout or another session's worktree.
   workspaceId?: string;
   prompt?: ChatPrompt;
+  // Files sent with the first prompt, as the composer sends a prompt's, once the agent is open; the prompt is then words.
+  attachments?: ChatAttachment[];
   // false answers once the chat is recorded and starts its agent in the background.
   wait?: boolean;
 }

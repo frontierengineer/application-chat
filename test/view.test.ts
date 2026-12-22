@@ -293,6 +293,68 @@ test('the new chat form shows where it runs and which agent under the prompt, th
   await page.close();
 });
 
+// A file put on an element as a person pastes it, or drops it.
+const handFile = (page: Page, selector: string, how: 'paste' | 'drop', name: string, type: string, text: string) => page.evaluate(`(() => {
+  const data = new DataTransfer();
+  data.items.add(new File([${JSON.stringify(text)}], ${JSON.stringify(name)}, { type: ${JSON.stringify(type)} }));
+  const target = document.querySelector(${JSON.stringify(selector)});
+  const event = ${JSON.stringify(how)} === 'paste' ? new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }) : new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true });
+  target.dispatchEvent(event);
+})()`);
+// The files a form or a composer holds, as each chip reads.
+const chipsOf = (page: Page, scope: string) => page.locator(`${scope} frontier-chip`).allTextContents();
+// The kinds of the parts of each prompt a session was sent.
+const partsSent = (page: Page, sessionId: string) => page.evaluate<string[][]>(`window.installation.sessionMap.get(${JSON.stringify(sessionId)}).prompts.map((prompt) => typeof prompt === 'string' ? ['words'] : prompt.map((part) => part.type === 'text' ? part.text : part.type === 'image' ? 'image' : part.uri))`);
+
+test('files attached in the new chat form, by Attach, pasted on the prompt or dropped on the form, show as chips each removable, and go with the first prompt as the composer sends a prompt\'s', {}, async () => {
+  const page = await open('deck');
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  assert.equal(await page.getByText('Ask an agent anything', { exact: false }).count(), 0, 'the form says no lead: its heading, then the prompt');
+  await page.getByLabel('Prompt', { exact: true }).fill('What do these say?');
+  assert.equal(await page.getByRole('button', { name: 'Attach files' }).getAttribute('data-info'), 'Adds files to the first prompt, as dropping or pasting them on the form does.');
+  await page.locator('.new-chat input[type="file"]').setInputFiles([{ name: 'shot.png', mimeType: 'image/png', buffer: Buffer.from([137, 80, 78, 71]) }, { name: 'notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# Notes') }]);
+  await handFile(page, '.new-chat textarea', 'paste', 'pasted.txt', 'text/plain', 'pasted words');
+  await handFile(page, '.new-chat form', 'drop', 'dropped.csv', 'text/csv', 'a,b');
+  await eventually(async () => (await chipsOf(page, '.new-chat')).length === 4, 'four files to be attached');
+  assert.deepEqual(await chipsOf(page, '.new-chat'), ['shot.png · 4 byte', 'notes.md · 7 byte', 'pasted.txt · 12 byte', 'dropped.csv · 3 byte']);
+  assert.equal(await page.getByLabel('Prompt', { exact: true }).inputValue(), 'What do these say?', 'a pasted file puts no words in the prompt');
+  await said(page, 'files attached to a new chat');
+  await shot(page, 'deck-new-chat-files');
+  await page.getByRole('button', { name: 'Remove pasted.txt' }).click();
+  assert.deepEqual(await chipsOf(page, '.new-chat'), ['shot.png · 4 byte', 'notes.md · 7 byte', 'dropped.csv · 3 byte']);
+  await page.getByLabel('Prompt', { exact: true }).press('Enter');
+  await page.locator('[data-part="user"]', { hasText: 'What do these say?' }).waitFor();
+  await eventually(async () => (await partsSent(page, 'session-1')).length === 1, 'the first prompt');
+  assert.deepEqual(await partsSent(page, 'session-1'), [['What do these say?', 'image', 'file:///notes.md', 'file:///dropped.csv']]);
+  assert.equal(await page.locator('frontier-transcript [data-part="user"] img').count(), 1, 'the prompt shows with its files while the agent starts');
+  assert.deepEqual(await chipsOf(page, '.composer'), [], 'the files went with the first prompt, so the composer holds none');
+  await page.close();
+});
+
+test('a file the agent does not take starts the chat and sends nothing: its words and files come back in the composer with the refusal said, and go once the file is removed', {}, async () => {
+  const page = await open('deck');
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  await page.evaluate('window.installation.agentCapabilities = { image: false, audio: false, embeddedContext: true }');
+  await page.getByLabel('Prompt', { exact: true }).fill('Does this look right?');
+  await page.locator('.new-chat input[type="file"]').setInputFiles([{ name: 'shot.png', mimeType: 'image/png', buffer: Buffer.from([137, 80, 78, 71]) }, { name: 'notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# Notes') }]);
+  await page.getByRole('button', { name: 'Start chat' }).click();
+  await page.locator('.composer frontier-chip').first().waitFor();
+  assert.deepEqual(await chipsOf(page, '.composer'), ['shot.png · 4 byte', 'notes.md · 7 byte'], 'the files are back in the composer');
+  await eventually(async () => (await page.locator('.composer textarea').inputValue()) === 'Does this look right?', 'the words to be back in the composer');
+  assert.equal(await page.locator('.below-composer .problem').textContent(), 'This agent does not take images, so nothing was sent: shot.png. Remove them to send.');
+  assert.deepEqual(await promptsDrawn(page), [], 'nothing was sent, so no turn is drawn');
+  assert.deepEqual(await partsSent(page, 'session-1'), []);
+  await said(page, 'a first prompt refused');
+  await shot(page, 'deck-new-chat-refused');
+  await page.getByRole('button', { name: 'Remove shot.png' }).click();
+  await page.locator('.composer textarea').press('Enter');
+  await eventually(async () => (await partsSent(page, 'session-1')).length === 1, 'the prompt to go once the image is removed');
+  assert.deepEqual(await partsSent(page, 'session-1'), [['Does this look right?', 'file:///notes.md']]);
+  const chatId = await chatIdOf(page, 'Does this look right?');
+  await eventually(async () => (await page.evaluate<unknown>(`window.installation.store.peek('chats/${chatId}').unsent`)) === null, 'the record to keep nothing unsent once a prompt went');
+  await page.close();
+});
+
 test('a project added while the new chat form is open is offered at once', {}, async () => {
   const page = await open('deck');
   await page.getByRole('heading', { name: 'New chat' }).waitFor();

@@ -75,6 +75,13 @@ named Chat, which starts empty.
   every surface, else Allow everything, Frontier's default; every session of
   the chat starts in the mode its record keeps. A worker that is offline is
   shown and cannot be chosen.
+  Files can go with the first prompt: attached with Attach files, pasted on
+  the prompt or dropped on the form, each shown by its name and size with a
+  button that removes it, and sent as the composer sends a prompt's once the
+  agent is open, since only then is it known what the agent takes. A file the
+  agent does not take sends nothing: the chat starts, and its words and files
+  come back to the composer saying which files the agent does not take. The
+  chat's record never keeps a file.
   Each Surface starts a new chat as it last started one, the worker, runtime,
   model, project and where in it, where they are still there, so most chats
   need only the prompt; otherwise Chat picks a runtime that is ready on a

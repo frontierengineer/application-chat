@@ -1,11 +1,7 @@
-import type { PromptCapabilities, PromptContentPart } from '../../../application';
-import type { ChatPrompt } from '../shared.ts';
+import type { PromptCapabilities, PromptContentPart } from '../../application';
+import type { ChatAttachment, ChatPrompt } from './shared.ts';
 
-export interface Attachment {
-  name: string;
-  type: string;
-  data: Uint8Array;
-}
+export type Attachment = ChatAttachment;
 
 export type Built = { ok: true; prompt: ChatPrompt } | { ok: false; refused: string[]; kinds: string[] };
 

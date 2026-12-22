@@ -98,13 +98,20 @@ export class FakeStore {
   private readonly entries = new Map<string, { value: unknown; revision: string }>();
   private counter = 0;
   private readonly watchers = listeners<{ key: string; kind: 'written' | 'deleted' }>();
+  // Every value written at each key, oldest first.
+  private readonly written = new Map<string, unknown[]>();
 
   private write(key: string, value: unknown): string {
     this.counter += 1;
     const revision = `r${this.counter}`;
     this.entries.set(key, { value: structuredClone(value), revision });
+    this.written.set(key, [...(this.written.get(key) ?? []), structuredClone(value)]);
     queueMicrotask(() => this.watchers.emit({ key, kind: 'written' }));
     return revision;
+  }
+
+  writes(key: string): unknown[] {
+    return [...(this.written.get(key) ?? [])];
   }
 
   async getJson<T>(key: string): Promise<Result<T | null>> {
@@ -447,6 +454,8 @@ export class FakeInstallation {
   // How long after a session is created its agent reports the modes it offers.
   reportDelay = 0;
   agentModes: SessionMode[] = [{ id: 'default', name: 'Default', description: null }, { id: 'plan', name: 'Plan', description: 'Plans before it acts' }];
+  // What each new session's agent takes in a prompt beside text.
+  agentCapabilities: PromptCapabilities = { image: true, audio: false, embeddedContext: true };
   // Every notification made, and those not replaced, withdrawn or dismissed, by id, as Frontier keeps them; each id
   // withdrawn, and what making one waits on before it is kept.
   notified: { title: string; body?: string; priority: string; key?: string }[] = [];
@@ -585,6 +594,7 @@ export class FakeInstallation {
           }
           installation.counter += 1;
           const session = new FakeSession(installation, id, options, place);
+          session.capabilities = { ...installation.agentCapabilities };
           installation.sessionMap.set(session.id, session);
           joined?.sessionIds.push(session.id);
           if (session.agentId !== null && !installation.conversations.has(session.agentId)) installation.conversations.set(session.agentId, place);

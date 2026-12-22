@@ -7,6 +7,7 @@ import type {
   Session,
   Worker,
 } from '../../../application';
+import type { Attachment } from '../attachments.ts';
 import { type Target, fieldsOf, fieldsOfNew, inTarget, onChatShown, openFile, openInChat, requestFor, requestForNew } from '../link.ts';
 import { type ChatPrompt, type ChatRecord, type PromptChatOutput, applicationId, chatKey, newId, projectLabel } from '../shared.ts';
 import { losesRules, spokenPrompt } from '../spoken.ts';
@@ -52,6 +53,8 @@ export class ChatApp {
   private readonly sidebar: HTMLElement;
   private readonly root: HTMLElement;
   private readonly pending = new Map<string, string>();
+  // The files each started chat's first prompt went with, held here only, until its agent has them or refused them.
+  private readonly pendingFiles = new Map<string, readonly Attachment[]>();
   // The conversations of sessions no chat runs that this view sent the rules for real time; a chat's record keeps its own.
   private readonly rulesSent = new Set<string>();
   private runtimesAsked = 0;
@@ -495,7 +498,11 @@ export class ChatApp {
       back: () => this.select(null),
       newChat: () => this.selectNew(),
       pending: (key) => this.pending.get(key) ?? null,
-      settled: (key) => void this.pending.delete(key),
+      pendingFiles: (key) => this.pendingFiles.get(key) ?? [],
+      settled: (key) => {
+        this.pending.delete(key);
+        this.pendingFiles.delete(key);
+      },
       runtimeTitle: (id) => this.runtimeTitle(id),
       draft: (key) => this.drafts[key] ?? '',
       saveDraft: (key, value) => {
@@ -663,8 +670,9 @@ export class ChatApp {
         },
         chatId: this.selection.id,
         // The chat takes the id its form was opened on, so this tab is the chat's: it shows it in place.
-        created: (chatId, prompt) => {
+        created: (chatId, prompt, attachments) => {
           this.pending.set(`chat:${chatId}`, prompt);
+          if (attachments.length > 0) this.pendingFiles.set(`chat:${chatId}`, attachments);
           void this.reloadChat(chatKey(chatId), 'written', false).then(async () => {
             await this.loadSessions();
             this.display({ kind: 'chat', id: chatId });

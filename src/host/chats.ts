@@ -11,6 +11,7 @@ import type {
   SessionUsage,
   Unavailable,
 } from '../../../application';
+import { type Attachment, buildPrompt } from '../attachments.ts';
 import {
   type ChatProject,
   type ChatPrompt,
@@ -24,6 +25,7 @@ import {
   newId,
   startsAfresh,
   titleFrom,
+  type UnsentPrompt,
 } from '../shared.ts';
 import { losesRules, spokenPrompt } from '../spoken.ts';
 import { failure, text } from '../text.ts';
@@ -58,6 +60,21 @@ export function readPrompt(value: unknown): ChatPrompt | null {
     if (!part || typeof part !== 'object' || !partTypes.has((part as { type?: string }).type ?? '')) return null;
   }
   return value as PromptContentPart[];
+}
+
+// Files attached to a prompt, each a name, a media type ('' where none is known) and its bytes; undefined for none, or
+// null for what is not files.
+function readAttachments(value: unknown): Attachment[] | undefined | null {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value)) return null;
+  const files: Attachment[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object') return null;
+    const { name, type, data } = entry as { name?: unknown; type?: unknown; data?: unknown };
+    if (typeof name !== 'string' || name === '' || typeof type !== 'string' || !(data instanceof Uint8Array)) return null;
+    files.push({ name, type, data });
+  }
+  return files.length === 0 ? undefined : files;
 }
 
 // A permission mode named, undefined for none, or null for what is no mode.
@@ -373,6 +390,7 @@ async function send(context: MethodCallContext, chat: ChatRecord, session: Sessi
     agentSessionId: agentSessionOf(session, current.agentSessionId),
     starting: null,
     startFailure: null,
+    unsent: null,
     ...(rules && !waits && turns.failedTurn !== turnId ? { spokenRules: { agentSessionId: conversationOf(session, current), contextUsed: 0 } } : {}),
     ...(losesRules(prompt) ? { spokenRules: null } : {}),
   }));
@@ -411,6 +429,9 @@ export async function createChat(context: MethodCallContext, input: Record<strin
   if (workName !== undefined && projectId === undefined) return bad(context, 'workName', 'error.work_name_without_project');
   const prompt = input.prompt === undefined || input.prompt === '' ? undefined : readPrompt(input.prompt);
   if (prompt === null) return bad(context, 'prompt', 'error.prompt_shape');
+  const attachments = readAttachments(input.attachments);
+  if (attachments === null) return bad(context, 'attachments', 'error.attachments_shape');
+  if (attachments !== undefined && prompt !== undefined && typeof prompt !== 'string') return bad(context, 'attachments', 'error.attachments_with_parts');
   // A view that opened the new chat's tab before it started names the id, so the tab is the chat's own.
   const chatId = optionalString(input, 'chatId');
   if (chatId === null || (chatId !== undefined && !/^[A-Za-z0-9_-]{1,64}$/.test(chatId))) return bad(context, 'chatId', 'error.chat_id_shape');
@@ -440,10 +461,11 @@ export async function createChat(context: MethodCallContext, input: Record<strin
     releasedAt: null,
     starting: { since: Date.now(), prompt: prompt ?? null },
     startFailure: null,
+    unsent: null,
   };
   const saved = await save(context, chat, null);
   if (!saved.ok) return chatId !== undefined && !saved.unavailable && saved.retriable ? bad(context, 'chatId', 'error.chat_exists') : saved;
-  const started = firstStart(context, chat, prompt);
+  const started = firstStart(context, chat, prompt, attachments ?? []);
   if (!wantsWait(input)) {
     void started;
     return { chatId: chat.id, sessionId: null, turn: null };
@@ -454,7 +476,19 @@ export async function createChat(context: MethodCallContext, input: Record<strin
     await context.store.delete(chatKey(chat.id));
     return outcome;
   }
-  return { chatId: chat.id, ...outcome };
+  if (outcome.unsent !== null) return leaveUnsent(context, chat, runtime.value.title, outcome.sessionId, outcome.unsent);
+  return { chatId: chat.id, sessionId: outcome.sessionId, turn: outcome.turn };
+}
+
+// A caller that waited hears which files its chat's agent does not take, and nothing is left behind for it: the chat's
+// session is released and the chat forgotten.
+async function leaveUnsent(context: MethodCallContext, chat: ChatRecord, runtime: string, sessionId: string, unsent: UnsentPrompt): Promise<Failure> {
+  unfollow(chat.id, sessionId);
+  const released = await context.sessions.release(sessionId);
+  if (!released.ok) void context.logger.warn('A chat whose agent does not take its files kept its session', { chatId: chat.id, sessionId, reason: released.message });
+  await context.store.delete(chatKey(chat.id));
+  const kinds = unsent.kinds.map((kind) => t(context, `composer.kind_${kind}`)).join(', ');
+  return failure(t(context, 'error.files_refused', { runtime, kinds, names: unsent.refused.join(', ') }), false, 'attachments');
 }
 
 // The project a new chat works in, as the caller named it: a new worktree of a project, or a workspace of one to share,
@@ -490,8 +524,9 @@ async function projectOf(
 async function firstStart(
   context: MethodCallContext,
   chat: ChatRecord,
-  prompt: ChatPrompt | undefined,
-): Promise<Answer<{ sessionId: string; turn: { turnId: string; queued: boolean } | null }>> {
+  words: ChatPrompt | undefined,
+  attachments: readonly Attachment[],
+): Promise<Answer<{ sessionId: string; turn: { turnId: string; queued: boolean } | null; unsent: UnsentPrompt | null }>> {
   const options = sessionOptions(chat);
   const created = await context.sessions.create(options);
   if (!created.ok) return startFailed(context, chat.id, await createFailed(context, created));
@@ -500,17 +535,25 @@ async function firstStart(
     ...withWorkspace(current, session),
     sessionId: session.id,
     agentSessionId: agentSessionOf(session, current.agentSessionId),
-    starting: prompt === undefined ? null : current.starting,
+    starting: words === undefined && attachments.length === 0 ? null : current.starting,
     startFailure: null,
   }));
   if (!recorded.ok) {
     await context.sessions.release(session.id);
     return startFailed(context, chat.id, recorded);
   }
-  if (prompt === undefined) return { sessionId: session.id, turn: null };
-  const sent = await send(context, recorded.value, session, prompt, false);
+  if (words === undefined && attachments.length === 0) return { sessionId: session.id, turn: null, unsent: null };
+  const text = words === undefined || typeof words === 'string' ? words ?? '' : null;
+  const built = text === null ? { ok: true as const, prompt: words as ChatPrompt } : buildPrompt(text, attachments, session.promptCapabilities());
+  if (!built.ok) {
+    const unsent: UnsentPrompt = { prompt: text ?? '', refused: built.refused, kinds: built.kinds };
+    const kept = await update(context, chat.id, (current) => ({ ...current, starting: null, unsent }));
+    if (!kept.ok) return startFailed(context, chat.id, kept);
+    return { sessionId: session.id, turn: null, unsent };
+  }
+  const sent = await send(context, recorded.value, session, built.prompt, false);
   if ('ok' in sent) return startFailed(context, chat.id, sent);
-  return { sessionId: session.id, turn: { turnId: sent.turnId as string, queued: sent.queued } };
+  return { sessionId: session.id, turn: { turnId: sent.turnId as string, queued: sent.queued }, unsent: null };
 }
 
 async function startFailed<F extends Failure | Unavailable>(context: MethodCallContext, chatId: string, failed: F): Promise<F> {

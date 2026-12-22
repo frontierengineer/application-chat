@@ -635,3 +635,58 @@ test('a chat released while its agent holds a request raises nothing for it afte
   await drained();
   assert.equal(installation.shownNotifications.size, 0);
 });
+
+const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text);
+const shot = { name: 'shot.png', type: 'image/png', data: Uint8Array.from([137, 80, 78, 71]) };
+const notes = { name: 'notes.md', type: 'text/markdown', data: utf8('# Notes\nKeep the tests fast.') };
+
+test('create-chat sends the files attached with its first prompt as the composer sends them, once its agent is open, and the chat\'s record never holds them', async () => {
+  const { installation, call } = setup();
+  const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', prompt: 'Look at these', attachments: [shot, notes], wait: false }));
+  const at = `chats/${created.chatId}`;
+  assert.equal((installation.store.peek(at) as ChatRecord).starting?.prompt, 'Look at these', 'the record says the words it starts with, and no file');
+  await until(() => (installation.store.peek(at) as ChatRecord).starting === null, 'the start to finish');
+  const chat = installation.store.peek(at) as ChatRecord;
+  assert.equal(chat.startFailure, null);
+  assert.deepEqual(installation.sessionMap.get('session-1')?.prompts, [[
+    { type: 'text', text: 'Look at these' },
+    { type: 'image', data: shot.data, mimeType: 'image/png', uri: null },
+    { type: 'resource_text', uri: 'file:///notes.md', text: '# Notes\nKeep the tests fast.', mimeType: 'text/markdown' },
+  ]]);
+  const kept = JSON.stringify(installation.store.writes(at));
+  assert.ok(!kept.includes('Keep the tests fast') && !kept.includes('"137"') && !kept.includes('shot.png'), `no write of the chat's record held a file: ${kept}`);
+});
+
+test('a file the agent does not take starts the chat and sends nothing: the record keeps the words unsent and names the files and kinds refused, never the files', async () => {
+  const { installation, call } = setup();
+  installation.agentCapabilities = { image: false, audio: false, embeddedContext: false };
+  const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', prompt: 'Look at these', attachments: [shot, notes], wait: false }));
+  const at = `chats/${created.chatId}`;
+  await until(() => (installation.store.peek(at) as ChatRecord).starting === null, 'the start to finish');
+  const chat = installation.store.peek(at) as ChatRecord;
+  assert.equal(chat.sessionId, 'session-1', 'the chat runs on its session');
+  assert.deepEqual([chat.startFailure, chat.lastPromptAt], [null, null]);
+  assert.deepEqual(chat.unsent, { prompt: 'Look at these', refused: ['shot.png'], kinds: ['image'] });
+  assert.deepEqual(installation.sessionMap.get('session-1')?.prompts, []);
+  assert.ok(!JSON.stringify(installation.store.writes(at)).includes('Keep the tests fast'), 'no write of the record held a file');
+});
+
+test('create-chat that waits hears a file its agent does not take named, and leaves no chat and no session running', async () => {
+  const { installation, call } = setup();
+  installation.agentCapabilities = { image: false, audio: false, embeddedContext: true };
+  const refused = failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w1', prompt: 'Look', attachments: [shot, notes] }));
+  assert.deepEqual([refused.field, refused.message], ['attachments', 'Claude Code does not take images, so the chat was not started: shot.png.']);
+  assert.deepEqual(installation.released, ['session-1']);
+  assert.deepEqual(installation.sessionMap.get('session-1'), undefined);
+  assert.deepEqual(value(await call<{ chats: ChatRecord[] }>('list-chats', {})).chats, []);
+});
+
+test('create-chat refuses attachments that are not files by field, and a prompt of content parts with them', async () => {
+  const { installation, call } = setup();
+  for (const attachments of ['shot.png', [{ name: 'a.png', type: 'image/png', data: 'AAAA' }], [{ name: '', type: 'text/plain', data: utf8('x') }], [{ name: 'a', type: 3, data: utf8('x') }]]) {
+    assert.equal(failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w1', prompt: 'x', attachments })).field, 'attachments', JSON.stringify(attachments));
+  }
+  const parts = failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w1', prompt: [{ type: 'text', text: 'x' }], attachments: [notes] }));
+  assert.deepEqual([parts.field, parts.message], ['attachments', 'Files go with a prompt of words, not of content parts.']);
+  assert.equal(installation.createOptions.length, 0);
+});

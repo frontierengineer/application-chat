@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPrompt } from '../src/view/attachments.ts';
+import { buildPrompt } from '../src/attachments.ts';
 import { titleFrom } from '../src/shared.ts';
 
 test('attachments become the content parts the agent takes, and the rest is refused by name', () => {

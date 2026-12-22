@@ -11,7 +11,9 @@ import type {
   SurfaceContext,
   Worker,
 } from '../../../application';
+import type { Attachment } from '../attachments.ts';
 import { type CreateChatInput, type CreateChatOutput, applicationId, isPermissionMode, offeredModes, permissionModeKey } from '../shared.ts';
+import { attachmentsOf, drawChips, takeFiles } from './attaching.ts';
 import { ds, h, icon, info, say } from './dom.ts';
 import type { ViewEnvironment } from './environment.ts';
 
@@ -35,7 +37,8 @@ export interface NewChatHost extends ViewEnvironment {
   saveDefaults(defaults: NewChatDefaults): void;
   // The id the chat takes: the one this form's tab was opened on.
   chatId: string;
-  created(chatId: string, prompt: string): void;
+  // The chat started, with the words and the files of its first prompt, which the view holds until the agent has them.
+  created(chatId: string, prompt: string, attachments: readonly Attachment[]): void;
   // The runtimes as this form last listed them, so the list beside it names them too.
   runtimesListed(runtimes: Runtime[]): void;
   cancel: (() => void) | null;
@@ -110,7 +113,12 @@ export class NewChatForm {
   // The Surface's last choices are taken once, as the form first loads; after that the form keeps the person's own.
   private remembered = false;
   private busy = false;
+  // The files the first prompt goes with, as the person attached them.
+  private attachments: Attachment[] = [];
   private readonly prompt = h('textarea', { name: 'prompt', rows: '5' });
+  private readonly chips = ds('frontier-row', { wrap: true, gap: '2', class: 'chips' });
+  private readonly attachButton = h('button', { type: 'button', 'data-variant': 'ghost', 'data-size': 'small' });
+  private readonly fileInput = h('input', { type: 'file', multiple: true, class: 'visually-hidden', tabindex: '-1' });
   private readonly title = h('input', { type: 'text', name: 'title' });
   private readonly readiness = h('div', { class: 'readiness', role: 'status' });
   private readonly setup = h('p', { class: 'setup' });
@@ -136,6 +144,14 @@ export class NewChatForm {
     this.title.placeholder = t('new.title_placeholder');
     this.start.textContent = t('new.start');
     say(this.start, t('new.start'), t('info.start'));
+    this.attachButton.append(icon('attach'), t('composer.attach_label'));
+    say(this.attachButton, t('composer.attach_label'), t('info.attach_first'));
+    say(this.fileInput, t('composer.attach_label'), t('info.attach_first'));
+    this.attachButton.addEventListener('click', () => this.fileInput.click());
+    this.fileInput.addEventListener('change', () => {
+      void this.addFiles([...(this.fileInput.files ?? [])]);
+      this.fileInput.value = '';
+    });
     this.workName.placeholder = t('new.work_name_placeholder');
     this.definitionField = searchable(this.definition, t('new.find'), t('new.no_match'));
     this.projectField = searchable(this.project, t('new.find'), t('new.no_match'));
@@ -151,8 +167,8 @@ export class NewChatForm {
     this.options.append(h('summary', info(t('new.more_options'), t('info.options')), h('strong', {}, t('new.more_options'))), this.optionsBody);
     this.form = h('form', { 'aria-labelledby': 'new-chat-heading' },
       h('h2', { id: 'new-chat-heading' }, t('new.heading')),
-      h('p', { class: 'lead' }, t('new.lead')),
       field(t('new.prompt'), this.prompt, t('info.prompt')),
+      ds('frontier-row', { wrap: true, gap: '2' }, this.attachButton, this.fileInput, this.chips),
       this.pickers,
       this.readiness,
       this.setup,
@@ -169,6 +185,7 @@ export class NewChatForm {
       event.preventDefault();
       void this.submit();
     });
+    takeFiles(this.form, this.prompt, (files) => void this.addFiles(files));
     this.prompt.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
@@ -186,6 +203,16 @@ export class NewChatForm {
 
   focus(): void {
     this.prompt.focus();
+  }
+
+  private async addFiles(files: File[]): Promise<void> {
+    this.attachments.push(...await attachmentsOf(files));
+    this.problem.textContent = '';
+    this.drawChips();
+  }
+
+  private drawChips(): void {
+    drawChips(this.chips, this.attachments, this.host.language, this.host.t, () => this.drawChips(), this.attachButton);
   }
 
   async load(): Promise<void> {
@@ -475,13 +502,15 @@ export class NewChatForm {
   private async submit(): Promise<void> {
     if (this.busy) return;
     const t = this.host.t;
-    if (this.prompt.value.trim() === '') {
+    if (this.prompt.value.trim() === '' && this.attachments.length === 0) {
       this.problem.textContent = t('new.prompt_required');
       this.prompt.focus();
       return;
     }
     const prompt = this.prompt.value;
+    const attachments = [...this.attachments];
     const input: CreateChatInput = { chatId: this.host.chatId, runtimeId: this.runtimeId, workerId: this.workerId, prompt, wait: false };
+    if (attachments.length > 0) input.attachments = attachments;
     if (this.title.value.trim() !== '') input.title = this.title.value.trim();
     // Only the settings this model has go with it, though the Surface kept others for one it had before.
     const keys = new Set((this.version()?.settings ?? []).map((setting) => setting.key));
@@ -519,7 +548,9 @@ export class NewChatForm {
       this.prompt.value = '';
       this.title.value = '';
       this.workName.value = '';
-      this.host.created(answer.value.chatId, prompt);
+      this.attachments = [];
+      this.drawChips();
+      this.host.created(answer.value.chatId, prompt, attachments);
     } else {
       this.problem.textContent = answer.message;
     }
