@@ -15,6 +15,7 @@ import type {
   TranscriptEvent,
   TurnEvent,
   TurnFinishedEvent,
+  SurfaceContext,
 } from '../../../application';
 import { type Placed, placeOf, refusedItsFiles } from '../link.ts';
 import { type ChatPrompt, type ChatRecord, isPermissionMode, keptUsage, offeredModes, promptText, startsAfresh } from '../shared.ts';
@@ -25,6 +26,7 @@ import { attachmentsOf, drawChips, takeFiles } from './attaching.ts';
 import { stateBadge, stateOf, type State } from './app.ts';
 import { ds, h, icon, info, say } from './dom.ts';
 import type { ViewEnvironment } from './environment.ts';
+import { modelPicker, showStars, withoutStars } from './models.ts';
 import { clock } from './format.ts';
 import { Realtime, type RealtimeState } from './realtime.ts';
 import { KnownUsage } from './usage.ts';
@@ -108,6 +110,8 @@ export interface ConversationHost extends ViewEnvironment {
   speech: { transcription: SpeechTranscription; synthesis: SpeechSynthesis };
   // The requests the chat's agent holds changed, as this view hears them a few seconds before the Host's record counts them.
   waitingChanged(): void;
+  // The person's starred models are kept through it.
+  context: Pick<SurfaceContext, 'runtimes'>;
 }
 
 export type Width = 'column' | 'fill';
@@ -162,6 +166,7 @@ export class Conversation {
   private menu: HTMLElement | null = null;
   private menuItems = '';
   private choicesSignature = '';
+  private modelSelect: HTMLSelectElement | null = null;
   private modesSignature = '[]';
   private readonly notices = h('div', { class: 'notices' });
   private readonly scroller = ds('frontier-scroll', { role: 'region', tabindex: '0' });
@@ -620,8 +625,12 @@ export class Conversation {
     const t = this.host.t;
     const session = this.handle.session();
     // Drawn again only when what it shows changes, so an open select is never replaced under the person.
-    const signature = JSON.stringify([this.host.runtimeTitle(this.handle.runtimeId), session?.id ?? null, session?.model() ?? null, session?.modes() ?? null, session?.commands() ?? [], this.handle.models(), session?.permissionMode() ?? null, this.handle.permissionModes()]);
-    if (signature === this.choicesSignature) return;
+    const signature = JSON.stringify([this.host.runtimeTitle(this.handle.runtimeId), session?.id ?? null, session?.model() ?? null, session?.modes() ?? null, session?.commands() ?? [], withoutStars(this.handle.models()), session?.permissionMode() ?? null, this.handle.permissionModes()]);
+    if (signature === this.choicesSignature) {
+      if (this.modelSelect) showStars(this.modelSelect, this.handle.models());
+      return;
+    }
+    this.modelSelect = null;
     this.choicesSignature = signature;
     // The transcript names a mode by the name the agent gives it; a new list redraws it, so it is set only when it changes.
     const modes = JSON.stringify(session?.modes().available ?? []);
@@ -634,16 +643,17 @@ export class Conversation {
       const groups = this.handle.models();
       if (groups.length > 0) {
         const current = session.model();
-        const select = h('select', {},
-          h('option', { value: '', selected: current === null }, t('conversation.default_model')),
-          ...groups.map((group) => h('optgroup', { label: group.label },
-            ...group.versions.map((version) => h('option', { value: version.id, selected: current?.modelId === version.id }, version.label)))));
+        const { select, element } = modelPicker({
+          context: this.host.context, runtimeId: this.handle.runtimeId, groups, chosen: current?.modelId ?? '', unchosen: t('conversation.default_model'),
+          attributes: { label: t('conversation.model'), placeholder: t('conversation.find_model'), empty: t('conversation.no_model'), 'star-hint': t('model.star_hint'), 'data-size': 'small', 'data-variant': 'ghost', ...info(t('conversation.model'), t('info.chat_model')) },
+          notStarred: (answer) => this.host.toast(failedToast(t, t('failed.star'), answer)),
+        });
+        this.modelSelect = select;
         select.addEventListener('change', async () => {
           if (select.value === '') return;
           this.reportChoice(t('failed.model'), await session.setModel({ modelId: select.value }), t('conversation.model_unavailable'));
         });
-        // A runtime may list many models: typing filters them by any words of the model's name, version or group.
-        choices.push(ds('frontier-combobox', { label: t('conversation.model'), placeholder: t('conversation.find_model'), empty: t('conversation.no_model'), 'data-size': 'small', 'data-variant': 'ghost', ...info(t('conversation.model'), t('info.chat_model')) }, select));
+        choices.push(element);
         const version = groups.flatMap((group) => group.versions).find((entry) => entry.id === current?.modelId);
         for (const setting of version?.settings ?? []) choices.push(this.settingControl(session, setting, current?.settings ?? {}));
       } else {

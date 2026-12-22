@@ -114,7 +114,9 @@ named Chat, which starts empty.
   chat's workspace, never a new one. Before the prompt is sent the form says
   whether the runtime is ready on the worker, and when it is not, why, in the
   runtime's words, and on which connected workers it is ready, with a button
-  to move the chat to each. A chat that cannot start
+  to move the chat to each. One not signed in there is signed in from the
+  form, on a workstation, in Frontier's own modal, keeping the prompt and every
+  choice; on a touch device the form says where to sign in. A chat that cannot start
   says why in Frontier's words, and names a session kept after its agent did
   not open and the worktree made for it could not be removed, for the person
   to release and delete.
@@ -145,7 +147,10 @@ named Chat, which starts empty.
   a release keeps the mode the session ran in, changed here or elsewhere. The model picker is the
   Design System's `frontier-combobox`: typing "deepseek flash" shows every
   DeepSeek Flash model. So are the new chat form's model, agent definition
-  and project pickers.
+  and project pickers. Before anything is typed, both model pickers list the
+  models the person starred and the one in use, or every model while none is
+  starred, each with a star to press; Frontier keeps the stars, the same on
+  every device.
 - **Attachments**: images, audio and files go with a prompt when the agent
   takes them. Text files go inline when it takes no embedded files. Anything
   the agent does not take is named, and nothing is sent.
@@ -298,6 +303,7 @@ their inputs.
 | `surface.ts`, `src/actions.ts` | The surface registration and its actions, the chat waiting longest for approval among them. |
 | `src/link.ts` | How a chat, and a file the agent named, is opened in a target of the deck, on which key, values and title, and how Chats learns what the Chat panels show. |
 | `src/view/` | The panels: the list, the new chat form, the conversation and the composer, and a file the agent named. |
+| `src/view/models.ts` | The model picker of the new chat form and the composer, and its stars. |
 | `src/spoken.ts` | What the agent is told of a turn spoken in real time, and leaving it out of the prompts drawn. |
 | `src/view/usage.ts` | The context and cost the agent last truly reported. |
 | `src/view/realtime.ts`, `src/view/speakable.ts` | Talking in real time: listening, settling and sending what was said, speaking the reply, and what of it is said aloud. |
