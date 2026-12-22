@@ -306,7 +306,7 @@ test('the new chat form shows where it runs and which agent under the prompt, th
 });
 
 const claudeCode = 'github.com/frontierengineer/application-claude-code';
-const signedOut = `Object.assign(window.installation.runtimes[0].reports.w2, { ready: false, signedIn: false, reason: 'Not signed in on this Worker. Sign in from the Models view.' })`;
+const signedOut = `Object.assign(window.installation.runtimes[0].reports.w2, { ready: false, signedIn: false, reason: 'Not signed in on this Worker.' })`;
 
 test('a runtime not signed in on the worker chosen is signed in from the form, which keeps the prompt and every choice', {}, async () => {
   const page = await open('deck', undefined, signedOut);
@@ -334,7 +334,7 @@ test('on a Touch Surface a runtime not signed in says where to sign in, and offe
   const page = await open('deck-touch', undefined, signedOut);
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
   await page.getByLabel('Worker', { exact: true }).selectOption('w2');
-  await page.getByText("Claude Code is not signed in on Build server. Sign in from a Workstation's Models view. Claude Code is ready on Laptop.").waitFor();
+  await page.getByText("Claude Code is not signed in on Build server. Signing in is done from a Workstation's Models view. Claude Code is ready on Laptop.").waitFor();
   assert.equal(await page.getByRole('button', { name: /^Sign in/ }).count(), 0);
   await page.close();
 });

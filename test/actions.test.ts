@@ -52,3 +52,10 @@ test('open-approval opens the chat whose agent has waited longest for approval, 
   assert.deepEqual(await run(context, {}), { ok: false, retriable: false, message: translations['action.no_approval'] });
   assert.equal(opened.length, 2, 'nothing more opened');
 });
+
+test('an action missing what it works on says what is missing, and nothing of what to do', () => {
+  assert.deepEqual(
+    ['chat', 'prompt', 'runtime', 'worker'].map((key) => translations[`action.${key}_required`]),
+    ['No chat is chosen.', 'No prompt is written.', 'No runtime is chosen.', 'No worker is chosen.'],
+  );
+});

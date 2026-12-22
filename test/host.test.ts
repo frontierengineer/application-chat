@@ -103,7 +103,7 @@ test('a session kept after its agent did not open and its worktree could not be 
   const { installation, call } = setup();
   installation.createFailure = { ok: false, retriable: false, message: 'The agent could not be opened: no such binary.', detail: { kind: 'stranded', sessionId: 'session-7' } };
   const answer = failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w1', projectId: 'frontier' }));
-  assert.equal(answer.message, 'The agent did not start, and the worktree made for it could not be removed, so the session session-7 was kept, inactive. End and delete that session to remove the worktree. The agent could not be opened: no such binary.');
+  assert.equal(answer.message, 'The agent did not start, and the worktree made for it could not be removed, so the session session-7 was kept, inactive. Ending and deleting that session removes the worktree. The agent could not be opened: no such binary.');
   assert.equal(answer.retriable, false);
   assert.deepEqual(answer.detail, { kind: 'stranded', sessionId: 'session-7' });
 });
