@@ -412,7 +412,7 @@ export class FakeSession {
 export interface FakePlace { projectId: string | null; workspaceId: string | null; directory: string; branch: string | null }
 
 export interface FakeWorkspace { id: string; kind: 'worktree' | 'checkout'; directory: string; branch: string | null; sessionIds: string[]; state: 'making' | 'ready' | 'removing'; problem: string | null }
-export interface FakeProject { id: string; name: string; workerId: string; directory: string; problem?: string | null; setupCommands?: string[]; workspaces: FakeWorkspace[] }
+export interface FakeProject { id: string; name: string; workerId: string; directory: string; problem?: string | null; setupCommands?: string[]; branches?: string[]; workspaces: FakeWorkspace[] }
 
 // A project whose own checkout is its directory, with the worktrees given, each named by its branch.
 export function fakeProject(id: string, workerId: string, directory: string, branches: string[] = []): FakeProject {
@@ -482,6 +482,9 @@ export class FakeInstallation {
   readonly calls: { method: string; input: unknown }[] = [];
   readonly createOptions: SessionCreateOptions[] = [];
   readonly ended: string[] = [];
+  // Whether this Frontier is of a build that passes over a branch that exists.
+  beforeBranches = false;
+  readonly deleted: string[] = [];
   createFailure: Failure | { ok: false; unavailable: true; message: string } | null = null;
   endFailure: Failure | { ok: false; unavailable: true; message: string } | null = null;
   clock = Date.parse('2026-11-17T12:00:00Z');
@@ -591,7 +594,12 @@ export class FakeInstallation {
           } else if (options.projectId) {
             const project = installation.projects.find((entry) => entry.id === options.projectId);
             if (!project || project.workerId !== options.workerId) return refused('projectId', `No project ${options.projectId} is on ${options.workerId}.`);
-            const branch = branchOf(project, options.workName);
+            if (options.branch !== undefined && !installation.beforeBranches) {
+              if (options.workName !== undefined) return refused('branch', 'Name a branch or a work name, not both.');
+              if (project.workspaces.some((workspace) => workspace.branch === options.branch)) return refused('branch', `${options.branch} is checked out already.`);
+              if (!project.branches?.includes(options.branch)) return refused('branch', `${project.name} has no branch ${options.branch}.`);
+            }
+            const branch = options.branch !== undefined && !installation.beforeBranches ? options.branch : branchOf(project, options.workName);
             joined = { id: `${project.id}:${branch}`, kind: 'worktree', directory: `/worktrees/${project.id}/${branch}`, branch, sessionIds: [], state: 'ready', problem: null };
             project.workspaces.push(joined);
             place = { projectId: project.id, workspaceId: joined.id, directory: joined.directory, branch };
@@ -638,6 +646,11 @@ export class FakeInstallation {
           installation.changed('session', id, 'removed');
           return ok(undefined);
         },
+        async delete(id: string) {
+          if (!installation.endedSessions.delete(id)) return notFound(`There is no ended session ${id}.`);
+          installation.deleted.push(id);
+          return ok(undefined);
+        },
         onChanged: (handler: Handler<{ id: string; kind: 'added' | 'changed' | 'removed' }>) => installation.sessionChanges.add(handler),
       },
       runtimes: {
@@ -666,6 +679,10 @@ export class FakeInstallation {
         async get(id: string) {
           const project = installation.projects.find((entry) => entry.id === id);
           return project ? ok(installation.projectObject(project)) : notFound(`There is no project ${id}.`);
+        },
+        async readRepository(workerId: string, directory: string) {
+          const project = installation.projects.find((entry) => entry.workerId === workerId && entry.directory === directory);
+          return ok({ directory, isRepository: true, defaultBranch: 'main', branches: [...(project?.branches ?? [])] });
         },
         onChanged: (handler: Handler<{ id: string; kind: 'added' | 'changed' | 'removed' }>) => installation.projectChanges.add(handler),
       },

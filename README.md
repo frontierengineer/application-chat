@@ -103,7 +103,9 @@ named Chat, which starts empty.
   a project the chat works in a new worktree, on a branch from the project's
   base named from the work name the form asks for, which Frontier makes fit for
   a branch and names itself, such as `carve-lantern`, when it is left empty,
-  the form saying the project's setup runs there; or it shares a workspace of
+  the form saying the project's setup runs there; or that worktree is on a
+  branch that exists, one of the project's own to choose or the name of one its
+  remote had when it was last fetched; or it shares a workspace of
   the project already there, its own checkout or another session's worktree,
   on that workspace's branch. A project or workspace that cannot be worked in
   now is shown with why and cannot be chosen. Every

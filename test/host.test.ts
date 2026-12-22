@@ -87,6 +87,28 @@ test('a chat in a project with no work name takes the branch Frontier names, and
   assert.deepEqual(installation.projects[0]?.workspaces.map((workspace) => workspace.branch), [null, 'fix-login', 'carve-lantern']);
 });
 
+test('create-chat on a branch that exists starts its session in a new worktree on it, and a Frontier that passes the branch over has the session it made taken back', async () => {
+  const { installation, call } = setup();
+  installation.projects[0]!.branches = ['main', 'release-2'];
+  const input = { runtimeId: 'claude', workerId: 'w1', projectId: 'frontier', branch: 'release-2' };
+  const created = value(await call<CreateChatOutput>('create-chat', input));
+  assert.deepEqual(installation.createOptions[0], input);
+  assert.deepEqual((installation.store.peek(`chats/${created.chatId}`) as ChatRecord).project, { projectId: 'frontier', title: 'frontier', workspaceId: 'frontier:release-2', branch: 'release-2', workName: null, onBranch: 'release-2' });
+  const taken = failureOf(await call('create-chat', input));
+  assert.deepEqual([taken.field, taken.message], ['branch', 'release-2 is checked out already.']);
+  assert.equal(failureOf(await call('create-chat', { ...input, branch: 7 })).field, 'branch');
+  assert.equal(failureOf(await call('create-chat', { ...input, workName: 'fix-login' })).field, 'branch');
+  assert.equal(failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w1', branch: 'main' })).field, 'branch');
+
+  installation.beforeBranches = true;
+  const made = installation.createOptions.length;
+  const older = failureOf(await call('create-chat', { ...input, branch: 'main' }));
+  assert.deepEqual([older.field, older.message], ['branch', 'This Frontier makes no worktree on a branch that exists, so the chat was not started on main. Update Frontier, or start on a new branch.']);
+  assert.equal(installation.createOptions.length, made + 1);
+  assert.deepEqual([[...installation.sessionMap.keys()], installation.deleted], [['session-1'], ['session-2']], 'nothing it made is left');
+  assert.deepEqual(await installation.store.list('chats/'), { ok: true, value: [`chats/${created.chatId}`] });
+});
+
 test('a chat may share a workspace of a project: its own checkout, or another session\'s worktree, on its branch', async () => {
   const { installation, call } = setup();
   const inCheckout = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', workspaceId: 'frontier:checkout', prompt: 'Read the README' }));
