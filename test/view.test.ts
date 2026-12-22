@@ -305,6 +305,78 @@ test('the new chat form shows where it runs and which agent under the prompt, th
   await page.close();
 });
 
+const claudeCode = 'github.com/frontierengineer/application-claude-code';
+const signedOut = `Object.assign(window.installation.runtimes[0].reports.w2, { ready: false, signedIn: false, reason: 'Not signed in on this Worker. Sign in from the Models view.' })`;
+
+test('a runtime not signed in on the worker chosen is signed in from the form, which keeps the prompt and every choice', {}, async () => {
+  const page = await open('deck', undefined, signedOut);
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  await page.getByLabel('Prompt', { exact: true }).fill('Fix the login page');
+  await page.getByLabel('Worker', { exact: true }).selectOption('w2');
+  await page.getByText('Claude Code is not signed in on Build server. Claude Code is ready on Laptop.').waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Start chat' }).isDisabled(), true);
+  await said(page, 'a runtime not signed in');
+  await shot(page, 'deck-not-signed-in');
+  await page.evaluate('window.modalAnswers.push(false)');
+  await page.getByRole('button', { name: 'Sign in on Build server' }).click();
+  await eventually(async () => (await page.evaluate<unknown[]>('window.signIns')).length === 1, 'the sign-in to be asked for');
+  assert.equal(await page.getByRole('button', { name: 'Start chat' }).isDisabled(), true, 'a sign-in left unfinished changes nothing');
+  await page.getByRole('button', { name: 'Sign in on Build server' }).click();
+  await page.getByText('Claude Code is ready on Build server.').waitFor();
+  assert.deepEqual(await page.evaluate('window.signIns.at(-1)'), { runtimeId: claudeCode, workerId: 'w2' });
+  assert.equal(await page.getByLabel('Prompt', { exact: true }).inputValue(), 'Fix the login page');
+  assert.equal(await page.getByLabel('Worker', { exact: true }).inputValue(), 'w2');
+  assert.equal(await page.getByRole('button', { name: 'Start chat' }).isDisabled(), false);
+  await page.close();
+});
+
+test('on a Touch Surface a runtime not signed in says where to sign in, and offers no button for it', {}, async () => {
+  const page = await open('deck-touch', undefined, signedOut);
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  await page.getByLabel('Worker', { exact: true }).selectOption('w2');
+  await page.getByText("Claude Code is not signed in on Build server. Sign in from a Workstation's Models view. Claude Code is ready on Laptop.").waitFor();
+  assert.equal(await page.getByRole('button', { name: /^Sign in/ }).count(), 0);
+  await page.close();
+});
+
+const offeredModels = (page: Page, within: string) => page.locator(`${within} frontier-combobox:has(select option[value="opus"]) [role="option"]:not([hidden])`).allTextContents();
+const starOf = (page: Page, within: string, model: string) => page.locator(`${within} frontier-combobox [role="option"]:not([hidden])`, { hasText: model }).locator('[data-part="star"]');
+
+test('both model pickers list the starred models and the one chosen until something is typed, star in place while open, and follow a star changed elsewhere', {}, async () => {
+  const page = await open('deck');
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  const model = page.getByRole('combobox', { name: 'Model' });
+  await model.click();
+  const every = ["Agent's default", 'Opus 5.5', 'Sonnet 5.5', 'V4 Flash', 'V4 Flash, thinking', 'V4 Pro'];
+  assert.deepEqual(await offeredModels(page, '.new-chat'), every, 'every model while none is starred');
+  await shot(page, 'deck-new-chat-models');
+  await starOf(page, '.new-chat', 'Sonnet 5.5').click();
+  await eventually(async () => page.evaluate<boolean>(`window.installation.runtimes[0].reports.w1.models[1].versions[0].favorite === true`), 'the star to be kept');
+  await new Promise((done) => setTimeout(done, 100));
+  assert.equal(await model.getAttribute('aria-expanded'), 'true', 'the list stays open under the person');
+  await page.keyboard.press('Escape');
+  await page.evaluate(`window.installation.star(${JSON.stringify(claudeCode)}, 'deepseek-v4-pro', true)`);
+  await eventually(async () => { await model.click(); const offered = await offeredModels(page, '.new-chat'); await page.keyboard.press('Escape'); return JSON.stringify(offered) === JSON.stringify(["Agent's default", 'Sonnet 5.5', 'V4 Pro']); }, 'the default and the starred models alone');
+  await model.click();
+  await shot(page, 'deck-new-chat-starred');
+  await page.keyboard.type('flash');
+  assert.deepEqual(await offeredModels(page, '.new-chat'), ['V4 Flash', 'V4 Flash, thinking'], 'typing finds the others');
+  await page.keyboard.press('Enter');
+  await startChat(page, 'Fix the flaky login test');
+  const inChat = page.locator('.composer').getByRole('combobox', { name: 'Model' });
+  await inChat.click();
+  await page.keyboard.type('opus');
+  await page.keyboard.press('Enter');
+  await eventually(async () => (await inChat.inputValue()) === 'Opus 5.5', 'the picker to show the model picked');
+  await inChat.click();
+  assert.deepEqual(await offeredModels(page, '.composer'), ["Agent's default", 'Opus 5.5', 'Sonnet 5.5', 'V4 Pro'], 'the starred, and the one in use');
+  await page.evaluate("window.installation.favoriteFailure = 'The Host did not answer.'");
+  await starOf(page, '.composer', 'V4 Pro').click();
+  assert.deepEqual(await toasted(page), { text: 'The star was not changed. The Host did not answer. Trying again can work.', tone: 'danger' });
+  await shot(page, 'deck-composer-starred');
+  await page.close();
+});
+
 // A file put on an element as a person pastes it, or drops it.
 const handFile = (page: Page, selector: string, how: 'paste' | 'drop', name: string, type: string, text: string) => page.evaluate(`(() => {
   const data = new DataTransfer();

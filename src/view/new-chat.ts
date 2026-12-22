@@ -13,9 +13,11 @@ import type {
 } from '../../../application';
 import type { Attachment } from '../attachments.ts';
 import { type CreateChatInput, type CreateChatOutput, applicationId, isPermissionMode, offeredModes, permissionModeKey } from '../shared.ts';
+import { failedToast } from '../text.ts';
 import { attachmentsOf, drawChips, takeFiles } from './attaching.ts';
 import { ds, h, icon, info, say } from './dom.ts';
 import type { ViewEnvironment } from './environment.ts';
+import { modelPicker, showStars, withoutStars } from './models.ts';
 
 // What a Surface last started a chat with, so its next new chat starts the same and most need only a prompt: the
 // worker, the runtime and the model on it, and the project and where in it. A form not sent keeps nothing.
@@ -99,6 +101,11 @@ export class NewChatForm {
   readonly element: HTMLElement;
   private readonly body: HTMLElement;
   private readonly host: NewChatHost;
+  // The person chose the worker or the runtime, which a report of either changing leaves as it is.
+  private picked = false;
+  // What the form was last drawn from, but for the stars, and the model's select as it was drawn.
+  private shown = '';
+  private modelSelect: HTMLSelectElement | null = null;
   private data: Data = { runtimes: [], workers: [], projects: [], definitions: [], permissionMode: null };
   private runtimeId = '';
   private workerId = '';
@@ -236,6 +243,18 @@ export class NewChatForm {
     const failed = [runtimes, workers].find((answer) => !answer.ok);
     this.problem.textContent = failed && !failed.ok ? failed.message : '';
     this.chooseDefaults();
+    const shown = JSON.stringify([
+      this.data.runtimes.map((runtime) => [runtime.id, runtime.title, runtime.permissionModes, this.data.workers.map((worker) => {
+        const report = runtime.on(worker.id);
+        return report && { ...report, models: withoutStars(report.models) };
+      })]),
+      this.data.workers.map((worker) => [worker.id, worker.title(), worker.isConnected()]), this.data.projects, this.data.definitions, this.data.permissionMode,
+    ]);
+    if (shown === this.shown && this.modelSelect !== null) {
+      showStars(this.modelSelect, this.versions());
+      return;
+    }
+    this.shown = shown;
     if (!this.remembered && this.data.runtimes.length > 0 && this.data.workers.length > 0) {
       this.remembered = true;
       this.rememberChoices();
@@ -256,7 +275,7 @@ export class NewChatForm {
     const ready = (runtime: Runtime, worker: Worker) => worker.isConnected() && this.readyOn(runtime, worker.id);
     const remembered = this.data.runtimes.find((runtime) => runtime.id === runtimeId);
     const rememberedWorker = this.data.workers.find((worker) => worker.id === workerId);
-    if (remembered && rememberedWorker && ready(remembered, rememberedWorker)) {
+    if (remembered && rememberedWorker && (this.picked || ready(remembered, rememberedWorker))) {
       this.runtimeId = remembered.id;
       this.workerId = rememberedWorker.id;
       return;
@@ -323,6 +342,7 @@ export class NewChatForm {
 
   // Another worker keeps the runtime, the model where it offers it too, and the project where it has it.
   private chooseWorker(workerId: string): void {
+    this.picked = true;
     this.workerId = workerId;
     if (this.modelId !== '' && !this.offered(this.modelId)) {
       this.modelId = '';
@@ -361,6 +381,7 @@ export class NewChatForm {
         return h('option', { value: entry.id, selected: entry.id === this.runtimeId }, `${entry.title} · ${suffix}`);
       }));
     runtimeSelect.addEventListener('change', () => {
+      this.picked = true;
       this.runtimeId = runtimeSelect.value;
       this.modelId = '';
       this.settings = {};
@@ -371,10 +392,13 @@ export class NewChatForm {
       this.modelId = '';
       this.settings = {};
     }
-    const modelSelect = h('select', { name: 'model' },
-      h('option', { value: '', selected: this.modelId === '' }, t('new.default_model')),
-      ...groups.map((group) => h('optgroup', { label: group.label },
-        ...group.versions.map((version) => h('option', { value: version.id, selected: version.id === this.modelId }, version.label)))));
+    const { select: modelSelect, element: modelField } = modelPicker({
+      context: this.host.context, runtimeId: this.runtimeId, groups, chosen: this.modelId, unchosen: t('new.default_model'),
+      attributes: { placeholder: t('new.find_model'), empty: t('new.no_model'), 'star-hint': t('model.star_hint') },
+      notStarred: (answer) => { this.problem.textContent = failedToast(t, t('failed.star'), answer).text; },
+    });
+    modelSelect.name = 'model';
+    this.modelSelect = modelSelect;
     modelSelect.addEventListener('change', () => {
       this.modelId = modelSelect.value;
       this.settings = {};
@@ -393,7 +417,7 @@ export class NewChatForm {
       field(t('new.worker'), workerSelect, t('info.worker')),
       ...this.drawProject(),
       field(t('new.runtime'), runtimeSelect, t('info.runtime')),
-      field(t('new.model'), searchable(modelSelect, t('new.find_model'), t('new.no_model')), t('info.model'), groups.length === 0 ? t('new.no_models') : null),
+      field(t('new.model'), modelField, t('info.model'), groups.length === 0 ? t('new.no_models') : null),
       ...settingFields,
       ...this.drawPermissions(),
     );
@@ -429,7 +453,12 @@ export class NewChatForm {
       return;
     }
     this.readiness.setAttribute('data-tone', 'warning');
-    const said = !worker.isConnected()
+    // An older Frontier signs nothing in, and tells of no runtime that it is not signed in.
+    const signedOut = worker.isConnected() && report?.signedIn === false;
+    const here = this.host.context.currentSurface.type === 'workstation';
+    const said = signedOut
+      ? [t('new.not_signed_in', { runtime: runtime.title, worker: worker.title() }), here ? '' : t('new.sign_in_elsewhere')].filter((part) => part !== '').join(' ')
+      : !worker.isConnected()
       ? t('new.worker_disconnected', { worker: worker.title() })
       : report
         ? t('new.not_ready', { runtime: runtime.title, worker: worker.title(), reason: report.reason ?? '' })
@@ -437,7 +466,19 @@ export class NewChatForm {
     const elsewhere = this.data.workers.filter((entry) => entry.id !== worker.id && entry.isConnected() && this.readyOn(runtime, entry.id));
     const where = elsewhere.length > 0 ? t('new.ready_elsewhere', { runtime: runtime.title, workers: elsewhere.map((entry) => entry.title()).join(', ') }) : '';
     const moves = elsewhere.map((entry) => h('button', { type: 'button', 'data-size': 'small', ...info(t('new.use_worker', { worker: entry.title() }), t('info.use_worker')), onclick: () => this.chooseWorker(entry.id) }, t('new.use_worker', { worker: entry.title() })));
+    if (signedOut && here) {
+      const label = t('new.sign_in', { worker: worker.title() });
+      moves.unshift(h('button', { type: 'button', 'data-size': 'small', 'data-variant': 'primary', ...info(label, t('info.sign_in')), onclick: () => void this.signIn(runtime.id, worker.id) }, label));
+    }
     this.readiness.replaceChildren(h('p', {}, [said, where].filter((part) => part !== '').join(' ')), ...(moves.length > 0 ? [ds('frontier-row', { gap: '2', wrap: true }, ...moves)] : []));
+  }
+
+  // Every choice and the prompt stay as they are while the person signs in, in the Surface's own modal.
+  private async signIn(runtimeId: string, workerId: string): Promise<void> {
+    this.picked = true;
+    const answer = await this.host.context.modals.signIn?.({ runtimeId, workerId });
+    if (answer?.ok === false) this.problem.textContent = answer.message;
+    else await this.load();
   }
 
   // How far the agent acts without asking the person, of the modes the runtime offers, what the one chosen means said

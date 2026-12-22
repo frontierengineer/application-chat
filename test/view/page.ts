@@ -74,6 +74,7 @@ const preferences = new Map<string, unknown>();
 const clipboard: string[] = [];
 const toasts: ToastInput[] = [];
 const modalAnswers: unknown[] = [];
+const signIns: { runtimeId: string; workerId: string }[] = [];
 // Every update of a badge, as the Surface's badge dock was told it.
 const badgeUpdates: { badgeId: string; text?: string; variant?: string | null }[] = [];
 // The Shell's Deck, as a panel of Chat sees it: the Chats panel placed beside a Target, single or multi, that
@@ -240,6 +241,15 @@ function surfaceContext(type: SurfaceType, self: Instance): SurfaceContext & { l
     instance: { panelId, instanceId: self.instanceId, values: () => ({ ...self.values }), onValuesChanged: (handler: (values: Values) => void) => { self.heard.push(handler); return { unsubscribe() {} }; } },
     badges: { update: async (badgeId: string, update: { text?: string; variant?: string | null }) => { badgeUpdates.push({ badgeId, ...update }); return ok; } },
     modals: {
+      signIn: async (options: { runtimeId: string; workerId: string }) => {
+        signIns.push(options);
+        if (type !== 'workstation') return { ok: false, unavailable: true, message: 'A Runtime is signed in from a Workstation.' };
+        const answer = (modalAnswers.shift() ?? true) as boolean;
+        const report = installation.runtimes.find((runtime) => runtime.id === options.runtimeId)?.reports[options.workerId];
+        if (answer && report) Object.assign(report, { ready: true, reason: null, signedIn: true });
+        installation.runtimeChanges.emit({ id: options.runtimeId, kind: 'changed' });
+        return { ok: true, value: answer };
+      },
       open: async () => ok,
       close: async () => ok,
       prompt: async () => ({ ok: true, value: modalAnswers.shift() ?? null }),
@@ -259,6 +269,7 @@ Object.assign(window, {
   clipboard,
   toasts,
   modalAnswers,
+  signIns,
   badgeUpdates,
   deck,
   speech,

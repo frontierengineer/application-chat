@@ -588,6 +588,7 @@ export class ChatApp {
       toast: (toast) => void this.context.toasts?.show(toast),
       openFile: (session, file) => openFile(this.context, session, file),
       waitingChanged: () => this.queueRedraw(),
+      context: this.context,
     };
   }
 

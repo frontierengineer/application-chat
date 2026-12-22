@@ -474,6 +474,8 @@ export class FakeInstallation {
   readonly store = new FakeStore();
   readonly sessionMap = new Map<string, FakeSession>();
   runtimes: FakeRuntime[] = [];
+  // Why a star is not kept, where it is not.
+  favoriteFailure = '';
   workers: { id: string; title: string; connected: boolean }[] = [];
   projects: FakeProject[] = [];
   // Where each conversation began, by the agent's own id for it, as a session resuming it works there again.
@@ -649,6 +651,11 @@ export class FakeInstallation {
           const runtime = installation.runtimes.find((entry) => entry.id === id);
           return runtime ? ok(installation.runtimeObject(runtime)) : notFound(`There is no runtime ${id}.`);
         },
+        async setFavorite(id: string, modelId: string, favorite: boolean) {
+          if (installation.favoriteFailure) return { ok: false as const, retriable: true, message: installation.favoriteFailure };
+          installation.star(id, modelId, favorite);
+          return ok(undefined);
+        },
         onChanged: (handler: Handler<{ id: string; kind: 'added' | 'changed' | 'removed' }>) => installation.runtimeChanges.add(handler),
       },
       workers: {
@@ -681,6 +688,15 @@ export class FakeInstallation {
       },
       ...extra,
     };
+  }
+
+  // A model starred or unstarred, from this Surface or another.
+  star(id: string, modelId: string, favorite: boolean): void {
+    const runtime = this.runtimes.find((entry) => entry.id === id);
+    for (const report of Object.values(runtime?.reports ?? {})) {
+      report.models = report.models.map((model) => ({ ...model, versions: model.versions.map((version) => (version.id === modelId ? { ...version, favorite } : version)) }));
+    }
+    this.runtimeChanges.emit({ id, kind: 'changed' });
   }
 
   addRuntime(id: string, title: string, workerIds: string[], models: AvailableModel[] = []): void {
