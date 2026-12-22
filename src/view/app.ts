@@ -124,7 +124,7 @@ export class ChatApp {
         ds('frontier-row', { padding: '3' },
           h('h1', {}, t('list.heading')),
           ds('frontier-spacer'),
-          h('button', { type: 'button', 'data-variant': 'primary', 'data-size': 'small', title: t('list.new_help'), ...info(t('list.new'), t('info.new')), onclick: () => this.selectNew() }, icon('plus'), t('list.new')),
+          h('button', { type: 'button', 'data-variant': 'primary', 'data-size': 'small', 'aria-description': t('info.new'), ...info(t('list.new'), t('info.new')), onclick: () => this.selectNew() }, icon('plus'), t('list.new')),
         ),
         ds('frontier-row', { padding: '3', style: 'padding-block-start: 0' }, search),
         ds('frontier-scroll', {}, ds('frontier-stack', { padding: '2', gap: '1' }, this.list)),
@@ -748,9 +748,8 @@ export class ChatApp {
     } else {
       main = h('main', { class: 'main' }, ds('frontier-stack', { fill: true, justify: 'center' }, ds('frontier-empty', {},
         icon('chat'),
-        h('h2', {}, this.t('app.empty_heading')),
-        h('p', {}, names(this.context.instance.values()) ? this.t('app.chat_gone') : this.t('app.empty')),
-        h('button', { type: 'button', 'data-variant': 'primary', ...info(this.t('list.new'), this.t('info.new')), onclick: () => this.selectNew() }, icon('plus'), this.t('list.new')),
+        h('h2', {}, gone(this.context.instance.values()) ? this.t('app.chat_gone') : this.t('app.empty_heading')),
+        h('button', { type: 'button', 'data-variant': 'primary', 'aria-description': this.t('info.new'), ...info(this.t('list.new'), this.t('info.new')), onclick: () => this.selectNew() }, icon('plus'), this.t('list.new')),
       )));
     }
     if (this.layout === 'compact') this.root.replaceChildren(this.selection === null ? this.sidebar : main);
@@ -766,6 +765,11 @@ export function mountChat(context: PanelContext, layout: Layout): Promise<void> 
 // Whether a panel's values name a chat or a session, there or gone.
 function names(values: PanelValues): boolean {
   return (typeof values['chat'] === 'string' && values['chat'] !== '') || (typeof values['sessionId'] === 'string' && values['sessionId'] !== '');
+}
+
+// Whether values name a chat or session that is no longer there; a new chat's form left unsent names none.
+function gone(values: PanelValues): boolean {
+  return names(values) && values['new'] !== true;
 }
 
 function sameSelection(one: Selection, other: Selection): boolean {

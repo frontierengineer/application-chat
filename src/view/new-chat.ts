@@ -141,6 +141,7 @@ export class NewChatForm {
     this.host = host;
     const t = host.t;
     this.prompt.placeholder = t('new.prompt_placeholder');
+    this.prompt.setAttribute('aria-description', t('info.prompt'));
     this.title.placeholder = t('new.title_placeholder');
     this.start.textContent = t('new.start');
     say(this.start, t('new.start'), t('info.start'));
@@ -337,7 +338,6 @@ export class NewChatForm {
       this.body.replaceChildren(ds('frontier-stack', { fill: true, justify: 'center' }, ds('frontier-empty', {},
         icon('chat'),
         h('h2', {}, t(runtimesMissing ? 'new.no_runtimes_heading' : 'new.no_workers_heading')),
-        h('p', {}, t(runtimesMissing ? 'new.no_runtimes' : 'new.no_workers')),
         h('button', { type: 'button', 'data-variant': 'primary', ...info(t('new.check_again'), t('info.check_again')), onclick: () => void this.load() }, t('new.check_again')),
       )));
       return;

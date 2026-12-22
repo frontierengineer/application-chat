@@ -83,7 +83,7 @@ type Opened = { panelId: string; key: string; values: Record<string, unknown> | 
 
 // A deck is Chat's preset, the Chats panel beside a Target that starts empty; unless `start` is false, New chat is
 // pressed in Chats, so the Target holds a new chat's form as its first tab.
-async function open(layout: 'deck' | 'deck-single' | 'deck-touch' | 'compact' | 'phone', size = { width: 1180, height: 760 }, setup = '', start = true): Promise<Page> {
+async function open(layout: 'deck' | 'deck-single' | 'deck-touch' | 'compact' | 'phone' | 'file', size = { width: 1180, height: 760 }, setup = '', start = true): Promise<Page> {
   const page = await browser!.newPage({ viewport: size, colorScheme: 'light' });
   await page.setContent('<!doctype html><html data-mode="light"><head><meta charset="utf-8"></head><body></body></html>');
   await page.addScriptTag({ content: designSystem, type: 'module' });
@@ -154,6 +154,10 @@ async function said(page: Page, state: string): Promise<void> {
   assert.deepEqual(await page.evaluate<string[]>(undescribed), [], `${state}: each control shown that says nothing in data-info`);
 }
 
+// Each empty view shown, its parts in order: an icon, its heading and the act that fills it, by their words.
+const emptyViews = (page: Page) => page.locator('frontier-empty:visible').evaluateAll((views) => views.map((view) => [...view.children]
+  .map((part) => (part.localName === 'svg' ? 'icon' : `${part.localName} ${part.textContent?.trim() ?? ''}`))));
+
 async function shot(page: Page, name: string): Promise<void> {
   await said(page, name);
   if (shots) await page.screenshot({ path: join(shots, `${name}.png`) });
@@ -173,12 +177,19 @@ test('a first chat starts from one prompt, streams its turn, queues, cancels, sw
   await eventually(async () => (await pickersOf(page)).length === 5, 'the pickers');
   assert.deepEqual(await pickersOf(page), ['Worker: Laptop', 'Project: No project', 'Runtime: Claude Code · ready', "Model: Agent's default", 'Permissions: Allow everything'], 'where it runs, which agent and how far it acts without asking show under the prompt, the worker first, with nothing to open');
   assert.equal(await page.locator('.readiness').textContent(), 'ReadyClaude Code is ready on Laptop.', 'the runtime is known to be ready before the prompt is sent');
+  const newChat = page.locator('.list-pane').getByRole('button', { name: 'New chat' });
+  assert.deepEqual([await newChat.getAttribute('title'), await newChat.getAttribute('aria-description')], [null, 'Opens a new chat\'s form, where a prompt starts a chat with an agent; Alt+N opens it too.'], 'what New chat does is its info, said to assistive technology too, with no hover text beside it');
+  assert.equal(await page.getByLabel('Prompt', { exact: true }).getAttribute('aria-description'), 'What the agent is asked first; Enter starts the chat and Shift+Enter adds a line.', 'the prompt\'s keys are said to assistive technology');
   await shot(page, 'deck-new-chat');
+  await page.getByRole('button', { name: 'Start chat' }).click();
+  assert.equal(await page.locator('.new-chat .message[role="alert"]').textContent(), 'A chat needs a prompt or a file to start.', 'what is missing, and nothing of what to do');
 
   await page.getByLabel('Prompt', { exact: true }).fill('Fix the flaky login test');
   await page.getByLabel('Prompt', { exact: true }).press('Enter');
   await page.locator('[data-part="user"]').first().waitFor();
   assert.equal(await page.locator('[data-part="user"]').first().textContent(), 'Fix the flaky login test', 'the first prompt shows at once, while the agent cannot yet replay');
+  const composer = page.locator('.composer textarea');
+  assert.deepEqual([await composer.getAttribute('placeholder'), await composer.getAttribute('aria-description')], ['Ask the agent', 'What the agent is sent next; Enter sends it and Shift+Enter adds a line.'], 'the composer asks, and its keys are said to assistive technology and in its info, not in the field');
   const created = await page.evaluate<{ method: string; input: Record<string, unknown> }[]>('window.installation.calls');
   assert.equal(created[0]?.method, 'create-chat');
   assert.equal(created[0]?.input.runtimeId, 'github.com/frontierengineer/application-claude-code');
@@ -251,6 +262,7 @@ test('a first chat starts from one prompt, streams its turn, queues, cancels, sw
   await said(page, 'the More menu open');
   await page.getByRole('menuitem', { name: 'Release', exact: true }).click();
   await page.getByText('Its agent is stopped, and its files stay where it worked.', { exact: false }).waitFor();
+  assert.deepEqual(await page.locator('.notices [role="status"] p').allTextContents(), ['ReleasedIts agent is stopped, and its files stay where it worked.'], 'that it is released, and nothing of what to do about it');
   await eventually(async () => (await chatInstanceValues(page)).sessionId === '', 'the tab to name no session once its chat\'s is released');
   assert.equal(await page.locator('.list-pane frontier-list frontier-badge').first().textContent(), 'Released');
   await page.getByLabel('Prompt', { exact: true }).fill('Carry on where you stopped');
@@ -281,7 +293,7 @@ test('the new chat form shows where it runs and which agent under the prompt, th
   await page.getByText('OpenCode is not ready on Build server: OpenCode is not installed on this worker yet. It is installed automatically. OpenCode is ready on Laptop.').waitFor();
   assert.equal(await page.getByRole('button', { name: 'Start chat' }).isDisabled(), true);
   assert.equal(await page.getByText('This worker has no project', { exact: false }).isVisible(), false, 'no line of its own says the worker has no project');
-  assert.match((await page.getByRole('button', { name: 'About projects' }).getAttribute('title')) ?? '', /^This worker has no project, so the chat works in a folder of its own/, 'it is behind a question mark, shown on hover');
+  assert.equal(await page.getByRole('button', { name: 'About projects' }).getAttribute('title'), 'This worker has no project, so the chat works in a folder of its own.', 'it is behind a question mark, shown on hover, saying what is and nothing of what to do');
   assert.deepEqual(await optionsOf(page, 'project'), ['No project'], 'a worker with no project offers none');
   await said(page, 'a runtime not ready');
   await shot(page, 'deck-not-ready');
@@ -370,7 +382,7 @@ test('a file the agent does not take starts the chat and sends nothing: its word
   await page.locator('.composer frontier-chip').first().waitFor();
   assert.deepEqual(await chipsOf(page, '.composer'), ['shot.png · 4 byte', 'notes.md · 7 byte'], 'the files are back in the composer');
   await eventually(async () => (await page.locator('.composer textarea').inputValue()) === 'Does this look right?', 'the words to be back in the composer');
-  assert.equal(await page.locator('.below-composer .problem').textContent(), 'This agent does not take images, so nothing was sent: shot.png. Remove them to send.');
+  assert.equal(await page.locator('.below-composer .problem').textContent(), 'This agent does not take images, so nothing was sent: shot.png.', 'what was refused, and nothing of what to do about it');
   assert.deepEqual(await promptsDrawn(page), [], 'nothing was sent, so no turn is drawn');
   assert.deepEqual(await partsSent(page, 'session-1'), []);
   await said(page, 'a first prompt refused');
@@ -752,7 +764,7 @@ test('the commands the agent offers show in the composer bar once it lists them,
 test('the compact panel shows the list or one chat at a time, with a way back', {}, async () => {
   const page = await open('compact', { width: 390, height: 780 });
   await page.getByRole('heading', { name: 'Chats' }).waitFor();
-  assert.equal(await page.getByText('No chats yet. Start one, and it shows here.').isVisible(), true);
+  assert.equal(await page.getByText('No chats yet.', { exact: true }).isVisible(), true, 'the empty list says so and nothing more');
   await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).click();
   await page.getByLabel('Prompt', { exact: true }).fill('Check on the nightly build');
   await page.getByLabel('Prompt', { exact: true }).press('Enter');
@@ -894,12 +906,28 @@ test('a person shuts a project by its heading and the Surface keeps it shut, unt
   await again.close();
 });
 
-test('with no runtime installed, the new chat form says so and points to installing one', {}, async () => {
+test('with no runtime installed, or no worker paired, the new chat form is an icon, a heading and Check again, explaining nothing', {}, async () => {
   const page = await open('deck', undefined, 'window.installation.runtimes.length = 0');
   await page.getByRole('heading', { name: 'No runtime yet' }).waitFor();
-  await page.getByText('Install an Application that offers one', { exact: false }).waitFor();
-  await said(page, 'no runtime installed');
+  assert.deepEqual(await emptyViews(page), [['icon', 'h2 No runtime yet', 'button Check again']]);
+  await shot(page, 'deck-no-runtime');
   await page.close();
+  const unpaired = await open('deck', undefined, 'window.installation.workers.length = 0');
+  await unpaired.getByRole('heading', { name: 'No worker yet' }).waitFor();
+  assert.deepEqual(await emptyViews(unpaired), [['icon', 'h2 No worker yet', 'button Check again']]);
+  await shot(unpaired, 'deck-no-worker');
+  await unpaired.close();
+});
+
+test('the new chat form says its worker is offline, or its runtime has not reported from it, with nothing of what to do', {}, async () => {
+  const offline = await open('deck', undefined, 'window.installation.workers.forEach((worker) => { worker.connected = false; })');
+  await offline.getByRole('heading', { name: 'New chat' }).waitFor();
+  await eventually(async () => (await offline.locator('.readiness p').textContent()) === 'Laptop is offline.', 'the worker said to be offline');
+  await offline.close();
+  const unreported = await open('deck', undefined, 'window.installation.runtimes.forEach((runtime) => { runtime.reports = {}; })');
+  await unreported.getByRole('heading', { name: 'New chat' }).waitFor();
+  await eventually(async () => (await unreported.locator('.readiness p').textContent()) === 'Claude Code has not reported from Laptop yet.', 'the runtime said not to have reported');
+  await unreported.close();
 });
 
 test('a model setting\'s description is behind a question mark beside its label, not a caption under it', {}, async () => {
@@ -1070,10 +1098,17 @@ test('a new chat\'s form in a Target is cancelled by closing its tab, and a name
 
 test('a Chat panel a person placed outside every Target stays when its chat is removed, on no chat', {}, async () => {
   const page = await open('phone', { width: 900, height: 700 });
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('heading', { name: 'No chat open' }).waitFor();
+  assert.deepEqual(await emptyViews(page), [['icon', 'h2 No chat open', 'button New chat']], 'on no chat it is an icon, a heading and New chat, explaining nothing');
+  await shot(page, 'phone-no-chat');
+  await page.getByRole('button', { name: 'New chat' }).click();
   await startChat(page, 'Fix the flaky login test');
   await page.getByRole('button', { name: 'More' }).click();
   await page.getByRole('menuitem', { name: 'Remove', exact: true }).click();
-  await page.getByText('This chat no longer exists.').waitFor();
+  await page.getByText('This chat no longer exists').waitFor();
+  assert.deepEqual(await emptyViews(page), [['icon', 'h2 This chat no longer exists', 'button New chat']], 'its chat gone, its heading says so');
   assert.equal(await page.evaluate<number>('window.deck.closed.length'), 0, 'it did not close itself');
   assert.equal(await page.evaluate<number>("window.deck.instances.filter((instance) => instance.panelId === 'chat').length"), 1);
   await page.close();
@@ -1255,7 +1290,7 @@ test('a file the agent named opens, when pressed, in the person\'s File Editor f
   await page.evaluate("window.pressTab('Fix the flaky login test')");
   await nameFile(page, '/elsewhere/other.test.ts', 3);
   await pressNamed(page, '/elsewhere/other.test.ts', 3);
-  await fileTab(page).getByText('This file is outside the directory the session works in, so it is not shown here.').waitFor();
+  await fileTab(page).getByRole('heading', { name: 'This file is outside the directory the session works in' }).waitFor();
   assert.deepEqual(await edited(), [], 'a file outside the directory is asked of no File Editor');
   await page.close();
 });
@@ -1276,7 +1311,8 @@ test('a File tab says where a file cannot be shown: outside the session\'s direc
   await chatInCheckout(page);
   await nameFile(page, '/etc/hosts');
   await pressNamed(page, '/etc/hosts');
-  await page.locator('.file-view').getByText('This file is outside the directory the session works in, so it is not shown here.').waitFor();
+  await page.locator('.file-view').getByText('This file is outside the directory the session works in').waitFor();
+  assert.deepEqual(await emptyViews(page), [['icon', 'h2 This file is outside the directory the session works in']], 'an icon and a heading, explaining nothing');
   assert.equal((await tabs(page)).at(-1)?.title, '/etc/hosts', 'a file outside the session\'s directory is named by the path the agent gave');
   assert.equal(await editorOf(page).count(), 0);
   assert.equal(await page.locator('.file-view').getByRole('button', { name: 'Reload' }).count(), 0, 'a file outside the session\'s directory offers nothing to read again');
@@ -1291,7 +1327,8 @@ test('a File tab says where a file cannot be shown: outside the session\'s direc
   await page.evaluate("window.pressTab('Fix the flaky login test')");
   await nameFile(page, '/repo/assets/logo.png');
   await pressNamed(page, '/repo/assets/logo.png');
-  await page.locator('.file-view').getByText('This file is not text, so it is not shown here.').waitFor();
+  await page.locator('.file-view').getByText('This file is not text').waitFor();
+  assert.deepEqual(await emptyViews(page), [['icon', 'h2 This file is not text']]);
   await said(page, 'a file that is not text');
 
   await page.evaluate("window.pressTab('Fix the flaky login test')");
@@ -1304,11 +1341,11 @@ test('a File tab says where a file cannot be shown: outside the session\'s direc
   await page.getByRole('menuitem', { name: 'Release', exact: true }).click();
   await page.getByText('Its agent is stopped, and its files stay where it worked.', { exact: false }).waitFor();
   await pressNamed(page, '/repo/test/login.test.ts');
-  assert.deepEqual(await toasted(page), { text: '“login.test.ts” was not opened. This chat has no running session to read its files through. Resume the chat, then open the file.', tone: 'danger', priority: 'high' }, 'a worker that no longer answers for a released session\'s files leaves the person knowing what to do');
+  assert.deepEqual(await toasted(page), { text: '“login.test.ts” was not opened. This chat has no running session to read its files through.', tone: 'danger', priority: 'high' }, 'a worker that no longer answers for a released session\'s files leaves the person knowing why, and nothing of what to do');
   await page.evaluate("window.pressTab('assets/logo.png')");
   await fileTab(page).getByRole('button', { name: 'Reload' }).click();
-  await fileTab(page).getByText('The session that worked on this file is not running, so the file is not shown here.').waitFor();
-  await fileTab(page).getByText('It was released: its Agent is stopped and its conversation kept, to resume on a fresh Session.').waitFor();
+  await fileTab(page).getByRole('heading', { name: 'The session that worked on this file is not running' }).waitFor();
+  assert.deepEqual(await emptyViews(page), [['icon', 'h2 The session that worked on this file is not running', 'p It was released: its Agent is stopped and its conversation kept, to resume on a fresh Session.']], 'its heading says the session is not running, and Frontier\'s words why');
   await said(page, 'a file of a session that ended');
   await shot(page, 'deck-file-ended');
   await page.evaluate("window.pressTab('Fix the flaky login test')");
@@ -1319,7 +1356,8 @@ test('a File tab says where a file cannot be shown: outside the session\'s direc
   assert.equal(await page.evaluate<number>('window.toasts.length'), 0, 'nothing is said of a file that opened');
   await page.evaluate('window.installation.releasedSessions.clear()');
   await fileTab(page).getByRole('button', { name: 'Reload' }).click();
-  await fileTab(page).getByText('This session was deleted, so its files are not shown here.').waitFor();
+  await fileTab(page).getByText('This session was deleted').waitFor();
+  assert.deepEqual(await emptyViews(page), [['icon', 'h2 This session was deleted']]);
   await said(page, 'a file of a deleted session');
   await page.evaluate("window.pressTab('Fix the flaky login test')");
   assert.deepEqual(await page.locator('.notices [role="status"] strong').allTextContents(), ['Released'], 'that the chat is released goes on, so it stays in the chat');
@@ -1346,7 +1384,7 @@ test('an act of the chat that did not come about is said in a toast that names i
 
   await answers('session', 'setModel', { unavailable: true, message: 'No model changes.' });
   await choose('opus');
-  assert.deepEqual(await toasted(page), { text: 'The model was not changed. This agent does not change its model during a session. Start a new chat to use another model.', tone: 'danger' });
+  assert.deepEqual(await toasted(page), { text: 'The model was not changed. This agent does not change its model during a session.', tone: 'danger' });
   await eventually(async () => (await model.inputValue()) === "Agent's default", 'the picker to show the model in use');
   await restored('session', 'setModel');
   await choose('opus');
@@ -1406,7 +1444,8 @@ test('on a Frontier with no File Editors, a File tab whose session\'s directory 
   await nameFile(page, '/repo/test/login.test.ts');
   await pressNamed(page, '/repo/test/login.test.ts');
   await fileTab(page).getByText('The directory /repo is gone from Laptop.').waitFor();
-  assert.equal(await fileTab(page).getByText('This file is outside the directory the session works in, so it is not shown here.').count(), 0, 'a directory the worker answers nothing of is not said to hold the file outside it');
+  assert.deepEqual(await emptyViews(page), [['icon', 'h2 The file was not read', 'p The directory /repo is gone from Laptop.']], 'its heading says it was not read, and the platform\'s words why');
+  assert.equal(await fileTab(page).getByText('This file is outside the directory the session works in').count(), 0, 'a directory the worker answers nothing of is not said to hold the file outside it');
   await shot(page, 'deck-file-unreachable');
   await page.evaluate('window.installation.filesUnreachable = null');
   await fileTab(page).getByRole('button', { name: 'Reload' }).click();
@@ -1418,7 +1457,7 @@ test('in a chat with no project, a file the agent wrote in its folder of its own
   const page = await open('deck', undefined, `${FILES} window.installation.files['/home/me/.frontier/workspaces/session-1/notes.md'] = 'first\\nsecond\\nthird';`);
   await startChat(page, 'Look around');
   await pressNamed(page, '/repo/test/login.test.ts');
-  await page.locator('.file-view').getByText('This file is outside the directory the session works in, so it is not shown here.').waitFor();
+  await page.locator('.file-view').getByText('This file is outside the directory the session works in').waitFor();
   assert.equal((await tabs(page)).at(-1)?.title, '/repo/test/login.test.ts');
   await said(page, 'a file outside the folder of a chat with no project');
   await page.evaluate("window.pressTab('Look around')");
@@ -1496,6 +1535,24 @@ test('real-time talk with no transcriber placed says why, and the toggle stays o
   assert.equal(await page.getByRole('button', { name: 'Talk in real time' }).getAttribute('aria-pressed'), 'false');
   await shot(page, 'realtime-unavailable');
   await page.evaluate('window.speech.liveAnswer = null');
+  await page.close();
+});
+
+test('a conversation with nothing in it yet is an icon and a heading over the composer, explaining nothing', {}, async () => {
+  const page = await open('deck', undefined, "window.installation.context({}).sessions.create({ runtimeId: 'github.com/frontierengineer/application-claude-code', workerId: 'w1' })", false);
+  await page.locator('.list-pane').getByRole('treeitem', { name: 'Claude Code session', exact: true }).click();
+  await page.getByRole('heading', { name: 'Nothing here yet' }).waitFor();
+  assert.deepEqual(await emptyViews(page), [['icon', 'h2 Nothing here yet']]);
+  await shot(page, 'deck-conversation-empty');
+  await page.close();
+});
+
+test('a File panel placed with no file chosen is an icon and a heading, explaining nothing', {}, async () => {
+  const page = await open('file', { width: 600, height: 400 });
+  await page.getByRole('heading', { name: 'No file chosen' }).waitFor();
+  assert.deepEqual(await emptyViews(page), [['icon', 'h2 No file chosen']]);
+  assert.equal(await page.locator('.file-header').count(), 0, 'with no file chosen there is no path to name above it');
+  await shot(page, 'file-nothing');
   await page.close();
 });
 

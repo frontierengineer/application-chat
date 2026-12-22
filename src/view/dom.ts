@@ -43,6 +43,7 @@ export function style(css: string): HTMLStyleElement {
 // becomes a square icon button.
 export const paths = {
   chat: 'M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H9l-4 3.5V6a1 1 0 0 1 1-1z',
+  file: 'M6 3h8l4 4v14H6zM14 3v4h4',
   plus: 'M12 5v14M5 12h14',
   send: 'm5 12 7-7 7 7M12 19V5',
   stop: 'M7 7h10v10H7z',

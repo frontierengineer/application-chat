@@ -210,6 +210,7 @@ export class Conversation {
     say(this.scroller, t('conversation.transcript'), t('info.transcript'));
     this.textarea.setAttribute('aria-label', t('composer.label'));
     this.textarea.placeholder = t('composer.placeholder');
+    this.textarea.setAttribute('aria-description', t('info.composer'));
     this.sendButton.setAttribute('aria-label', t('composer.send'));
     this.sendButton.append(icon('send'));
     this.stopButton.append(icon('stop'), t('composer.stop'));
@@ -230,7 +231,7 @@ export class Conversation {
     this.scroller.setAttribute('aria-label', t('conversation.transcript'));
     this.transcript.setAttribute('label', t('conversation.transcript'));
     this.transcript.labels = transcriptLabels(t);
-    this.empty = ds('frontier-empty', {}, icon('chat'), h('h2', {}, t('conversation.empty_heading')), h('p', {}, t('conversation.empty')));
+    this.empty = ds('frontier-empty', {}, icon('chat'), h('h2', {}, t('conversation.empty_heading')));
     this.startingStatus.append(h('progress', { 'aria-label': t('composer.starting_label') }), t('composer.starting_hint'));
     this.composer = h('form', { 'aria-label': t('composer.form') },
       ds('frontier-card', { class: 'composer' },
@@ -249,7 +250,7 @@ export class Conversation {
           host.layout === 'compact' ? h('button', { type: 'button', 'data-variant': 'ghost', 'aria-label': t('conversation.back'), ...info(t('conversation.back'), t('info.back')), onclick: () => host.back() }, icon('back')) : null,
           ds('frontier-stack', { gap: '1', class: 'titles' }, this.titleElement, this.badges),
           this.controls,
-          host.layout === 'wide' ? h('button', { type: 'button', 'data-variant': 'ghost', 'aria-label': t('list.new'), title: t('list.new_help'), ...info(t('list.new'), t('info.new')), onclick: () => host.newChat() }, icon('plus')) : null,
+          host.layout === 'wide' ? h('button', { type: 'button', 'data-variant': 'ghost', 'aria-label': t('list.new'), 'aria-description': t('info.new'), ...info(t('list.new'), t('info.new')), onclick: () => host.newChat() }, icon('plus')) : null,
         ),
         this.notices,
         this.scroller,

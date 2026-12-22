@@ -90,10 +90,10 @@ export class FileView {
     const path = this.file?.path ?? '';
     const shown = this.shown;
     const reload = h('button', { type: 'button', 'data-variant': 'ghost', 'data-size': 'small', ...info(t('file.reload'), t('info.reload_file')), onclick: () => void this.read(false) }, icon('reload'), t('file.reload'));
-    const header = ds('frontier-row', { padding: '2', gap: '2', class: 'file-header' },
+    const header = this.file === null ? null : ds('frontier-row', { padding: '2', gap: '2', class: 'file-header' },
       h('code', { class: 'file-path', title: path }, path),
       ds('frontier-spacer'),
-      this.file === null || (shown.kind === 'none' && shown.reason === 'outside') ? null : reload,
+      shown.kind === 'none' && shown.reason === 'outside' ? null : reload,
     );
     let body: HTMLElement;
     if (shown.kind === 'read') {
@@ -108,8 +108,10 @@ export class FileView {
     } else if (shown.kind === 'reading') {
       body = h('p', { role: 'status', 'aria-busy': 'true', class: 'file-message' }, t('file.reading'));
     } else {
-      const said = shown.kind === 'failed' ? [shown.message] : shown.kind === 'inactive' ? [t('file.inactive'), sentence(shown.reason)] : [t(`file.${shown.reason}`)];
-      body = ds('frontier-stack', { fill: true, justify: 'center' }, ds('frontier-empty', {}, ...said.map((each) => h('p', {}, each))));
+      const [heading, said] = shown.kind === 'failed' ? [t('file.failed'), shown.message]
+        : shown.kind === 'inactive' ? [t('file.inactive'), sentence(shown.reason)]
+        : [t(`file.${shown.reason}`), null];
+      body = ds('frontier-stack', { fill: true, justify: 'center' }, ds('frontier-empty', {}, icon('file'), h('h2', {}, heading), said === null ? null : h('p', {}, said)));
     }
     this.root.replaceChildren(ds('frontier-stack', { fill: true, gap: '0' }, header, body));
   }

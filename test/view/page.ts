@@ -278,9 +278,13 @@ Object.assign(window, {
     return true;
   },
   // Chat's deck preset on a workstation, the Chats panel beside a Target, multi as the preset makes it or single;
-  // that deck on a touch Surface, which shows no panel that needs a keyboard; the compact panel alone, or the Chat
-  // panel alone, in a Deck with no Target, as a person placed it.
-  mountView: async (layout: 'deck' | 'deck-single' | 'deck-touch' | 'compact' | 'phone', values: Record<string, unknown> = {}) => {
+  // that deck on a touch Surface, which shows no panel that needs a keyboard; the compact panel alone, the Chat
+  // panel alone or the File panel alone, in a Deck with no Target, as a person placed it.
+  mountView: async (layout: 'deck' | 'deck-single' | 'deck-touch' | 'compact' | 'phone' | 'file', values: Record<string, unknown> = {}) => {
+    if (layout === 'file') {
+      mount('workstation', 'file', { values });
+      return;
+    }
     if (layout === 'compact' || layout === 'phone') {
       deck.surface = 'touch';
       mount('touch', layout === 'compact' ? 'chat-compact' : 'chat', { values });
