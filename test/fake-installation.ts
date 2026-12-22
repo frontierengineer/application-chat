@@ -24,10 +24,20 @@ type Handler<T> = (value: T) => void;
 
 function listeners<T>() {
   const set = new Set<Handler<T>>();
+  const told = new Map<Handler<T>, (failure: Failure) => void>();
   return {
     add(handler: Handler<T>): Subscription {
       set.add(handler);
-      return { unsubscribe: () => set.delete(handler) };
+      return { unsubscribe: () => { set.delete(handler); told.delete(handler); }, onLost: (lost) => { told.set(handler, lost); } };
+    },
+    // The connection drops. As the Application context does, a subscriber that asked to be told is told and hears
+    // no more, and one that did not is followed for again and keeps hearing.
+    lose(failure: Failure) {
+      for (const [handler, lost] of [...told]) {
+        set.delete(handler);
+        told.delete(handler);
+        lost(failure);
+      }
     },
     emit(value: T) {
       for (const handler of [...set]) handler(value);
@@ -148,6 +158,11 @@ export class FakeStore {
       if (change.key.startsWith(prefix)) handler(change);
     });
   }
+  // The connection drops: every watch that asked to be told is told so, and hears no more.
+  lose(failure: Failure): void {
+    this.watchers.lose(failure);
+  }
+
   peek(key: string): unknown {
     return this.entries.get(key)?.value;
   }

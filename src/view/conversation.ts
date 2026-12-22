@@ -49,6 +49,9 @@ interface TranscriptPermission {
   readonly options: readonly { readonly optionId: string; readonly name: string; readonly kind: PermissionRequest['options'][number]['kind'] }[];
 }
 
+// How long after its transcript was lost a chat follows it again: about when Frontier follows again by itself.
+const FOLLOW_AGAIN_MS = 2000;
+
 // Every word the transcript draws, each a token of translations.json: copyMessage is transcript.copy_message.
 const TRANSCRIPT_LABELS = [
   'you', 'agent', 'thought', 'thinking', 'working', 'copy', 'copied', 'copyMessage', 'input', 'output', 'raw', 'locations', 'plan',
@@ -155,6 +158,7 @@ export class Conversation {
   private chipsDrawn = '';
   private ticker = 0;
   private reloadTimer = 0;
+  private followTimer = 0;
   private sending = false;
   private disposed = false;
 
@@ -368,11 +372,13 @@ export class Conversation {
     this.subscriptions = [];
     window.clearInterval(this.ticker);
     window.clearTimeout(this.reloadTimer);
+    window.clearTimeout(this.followTimer);
   }
 
   private bind(session: Session | null): void {
     for (const subscription of this.subscriptions) subscription.unsubscribe();
     this.subscriptions = [];
+    window.clearTimeout(this.followTimer);
     this.boundSessionId = session?.id ?? null;
     if (session) this.lastSession = session;
     this.lastFinished = null;
@@ -381,10 +387,28 @@ export class Conversation {
     this.permissionsHeard = false;
     this.drawPermissions();
     if (!session) return;
-    this.subscriptions.push(session.transcript.follow((event) => this.onEvent(event)));
+    this.follow(session);
     this.subscriptions.push(session.watchTurns((event) => this.onTurn(event)));
     this.subscriptions.push(session.watchPermissions((event) => this.onPermission(session.id, event)));
     void this.loadHistory(session);
+  }
+
+  // The transcript as it is written. One lost as a connection dropped is followed again a moment on, and the history
+  // read again for what was written meanwhile; one lost for good, as with its session, is left.
+  private follow(session: Session): void {
+    const following = session.transcript.follow((event) => this.onEvent(event));
+    this.subscriptions.push(following);
+    following.onLost?.((failure) => {
+      this.subscriptions = this.subscriptions.filter((each) => each !== following);
+      if (this.disposed || session.id !== this.boundSessionId || !failure.retriable) return;
+      window.clearTimeout(this.followTimer);
+      this.followTimer = window.setTimeout(() => {
+        const live = this.handle.session();
+        if (this.disposed || live === null || live.id !== this.boundSessionId) return;
+        this.follow(live);
+        void this.loadHistory(live);
+      }, FOLLOW_AGAIN_MS);
+    });
   }
 
   // A request asked, handed over again as the view follows the session anew, or settled: answered here or elsewhere,

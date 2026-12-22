@@ -844,6 +844,46 @@ test('a chat whose agent is not open shows what it can, and the whole conversati
   await page.close();
 });
 
+test('a chat whose transcript is lost as a connection drops follows it again within a few seconds and reads what was written meanwhile, and one whose loss cannot be tried again does not', {}, async () => {
+  const page = await open('deck');
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  await page.getByLabel('Prompt', { exact: true }).fill('Summarize the changelog');
+  await page.getByLabel('Prompt', { exact: true }).press('Enter');
+  await page.locator('[data-part="user"]').first().waitFor();
+  await page.evaluate("window.stream('The changelog lists three fixes.')");
+  await page.evaluate('window.finish()');
+  await page.getByText('The changelog lists three fixes.').waitFor();
+  const written = (text: string): string => `(() => { const session = window.installation.sessionMap.get('session-1'); session.history.push({ type: 'text', id: ${JSON.stringify(text)}, delta: '', partial: false, text: ${JSON.stringify(text)}, timestamp: window.installation.now() }); })()`;
+  const followers = (): Promise<number> => page.evaluate<number>("window.installation.sessionMap.get('session-1').followers.size");
+  assert.equal(await followers(), 1);
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  await page.evaluate(written('A fourth fix landed meanwhile.'));
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  assert.equal(await page.getByText('A fourth fix landed meanwhile.').count(), 0, 'what nobody told the view of is not read by itself');
+  await page.evaluate("window.installation.sessionMap.get('session-1').followers.lose({ ok: false, message: 'The connection dropped.', retriable: true })");
+  await page.getByText('A fourth fix landed meanwhile.').waitFor({ timeout: 4000 });
+  assert.equal(await followers(), 1, 'and it follows the transcript again');
+  await page.evaluate("window.installation.sessionMap.get('session-1').followers.lose({ ok: false, message: 'The session was removed.', retriable: false })");
+  await page.evaluate(written('Nobody reads this.'));
+  await new Promise((resolve) => setTimeout(resolve, 3000));
+  assert.deepEqual([await followers(), await page.getByText('Nobody reads this.').count()], [0, 0]);
+  await page.close();
+});
+
+test('the chats are read again once a watch of the store lost as a connection dropped is opened again: one renamed meanwhile shows its name, and one removed meanwhile is gone', {}, async () => {
+  const page = await open('deck', undefined, `window.installation.store.seed('chats/gone', { id: 'gone', title: 'Tidy up', runtimeId: window.installation.runtimes[0].id, workerId: 'w1', project: null, model: null, agentDefinitionId: null, sessionId: null, agentSessionId: null, createdAt: Date.now() - 5000, lastPromptAt: Date.now() - 4000, releasedAt: null, starting: null, startFailure: null, unsent: null }); window.installation.store.seed('chats/kept', { id: 'kept', title: 'Read the changelog', runtimeId: window.installation.runtimes[0].id, workerId: 'w1', project: null, model: null, agentDefinitionId: null, sessionId: null, agentSessionId: null, createdAt: Date.now() - 5000, lastPromptAt: Date.now() - 4000, releasedAt: null, starting: null, startFailure: null, unsent: null })`);
+  const row = (title: string) => page.locator('.list-pane [data-part="row"]').getByText(title);
+  await row('Tidy up').waitFor();
+  await row('Read the changelog').waitFor();
+  await page.evaluate("(() => { const { entries } = window.installation.store; entries.delete('chats/gone'); entries.get('chats/kept').value.title = 'Renamed meanwhile'; })()");
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  assert.equal(await row('Tidy up').count(), 1, 'what the store did not tell is not known');
+  await page.evaluate("window.installation.store.lose({ ok: false, message: 'The connection dropped.', retriable: true })");
+  await row('Renamed meanwhile').waitFor({ timeout: 5000 });
+  assert.equal(await row('Tidy up').count(), 0);
+  await page.close();
+});
+
 test('the mode select shows once the agent reports its modes, after the chat opened, and follows a mode the agent switched to itself', {}, async () => {
   const page = await open('deck');
   await page.getByRole('heading', { name: 'New chat' }).waitFor();

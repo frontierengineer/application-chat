@@ -12,6 +12,7 @@ import { type Target, fieldsOf, fieldsOfNew, inTarget, onChatShown, openFile, op
 import { type ChatPrompt, type ChatRecord, type PromptChatOutput, applicationId, chatKey, newId, projectLabel, sessionName } from '../shared.ts';
 import { losesRules, spokenPrompt } from '../spoken.ts';
 import { failure, text } from '../text.ts';
+import { watchStore } from '../watching.ts';
 import { type ChatHandle, Conversation, type ConversationHost, type Width } from './conversation.ts';
 import { ds, h, icon, info, style } from './dom.ts';
 import { ago } from './format.ts';
@@ -157,7 +158,7 @@ export class ChatApp {
         this.selectNew();
       }
     });
-    this.context.store.watch('chats/', (change) => void this.reloadChat(change.key, change.kind));
+    watchStore(this.context.store, 'chats/', (change) => void this.reloadChat(change.key, change.kind), () => void this.loadChats().then(() => this.queueRedraw()));
     // The Chats panel marks what the Chat panel in front of its Deck shows.
     if (this.layout === 'list') {
       onChatShown(this.context, (target) => {
@@ -222,9 +223,12 @@ export class ChatApp {
     return first ? { kind: 'chat', id: first.id } : null;
   }
 
+  // Every chat as the store keeps it now, those it no longer keeps forgotten.
   private async loadChats(): Promise<void> {
     const keys = await this.context.store.list('chats/');
     if (!keys.ok) return;
+    const kept = new Set(keys.value.map((key) => key.slice('chats/'.length)));
+    for (const id of [...this.chats.keys()]) if (!kept.has(id)) this.chats.delete(id);
     await Promise.all(keys.value.map((key) => this.reloadChat(key, 'written', false)));
   }
 
