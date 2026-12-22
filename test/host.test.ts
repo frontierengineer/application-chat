@@ -5,7 +5,7 @@ import type { Failure, MethodCallContext } from '../../application';
 import { registration } from '../host.ts';
 import type { ChatRecord, CreateChatOutput, PromptChatOutput } from '../src/shared.ts';
 import { RULES } from '../src/spoken.ts';
-import { FakeInstallation, fakeProject } from './fake-installation.ts';
+import { FakeInstallation, FakeSession, fakeProject } from './fake-installation.ts';
 
 const translations = (JSON.parse(readFileSync(new URL('../translations.json', import.meta.url), 'utf8')) as { en: Record<string, string> }).en;
 
@@ -36,7 +36,7 @@ test('create-chat starts a public session, records the chat and sends the first 
   const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w2', prompt: 'Fix the flaky test in ci.yml\nand explain why', agentDefinitionId: 'reviewer', model: { modelId: 'opus', settings: { effort: 'high' } } }));
   assert.equal(created.sessionId, 'session-1');
   assert.deepEqual(created.turn, { turnId: 'session-1-turn-1', queued: false });
-  assert.deepEqual(installation.createOptions[0], { runtimeId: 'claude', workerId: 'w2', agentDefinitionId: 'reviewer', model: { modelId: 'opus', settings: { effort: 'high' } } });
+  assert.deepEqual(installation.createOptions[0], { runtimeId: 'claude', workerId: 'w2', name: 'Fix the flaky test in ci.yml', agentDefinitionId: 'reviewer', model: { modelId: 'opus', settings: { effort: 'high' } } }, 'the session is named as the chat is');
   const chat = installation.store.peek(`chats/${created.chatId}`) as ChatRecord;
   assert.equal(chat.title, 'Fix the flaky test in ci.yml');
   assert.equal(chat.sessionId, 'session-1');
@@ -49,7 +49,7 @@ test('create-chat starts a public session, records the chat and sends the first 
 test('create-chat in a project starts its session in a new worktree, its branch named from the work name, and every later session of the chat works there again', async () => {
   const { installation, call } = setup();
   const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', projectId: 'frontier', workName: 'Fix login' }));
-  assert.deepEqual(installation.createOptions[0], { runtimeId: 'claude', workerId: 'w1', projectId: 'frontier', workName: 'Fix login' });
+  assert.deepEqual(installation.createOptions[0], { runtimeId: 'claude', workerId: 'w1', name: 'Chat with Claude Code', projectId: 'frontier', workName: 'Fix login' });
   assert.equal(created.turn, null);
   let chat = installation.store.peek(`chats/${created.chatId}`) as ChatRecord;
   assert.deepEqual(chat.project, { projectId: 'frontier', title: 'frontier', workspaceId: 'frontier:fix-login-2', branch: 'fix-login-2', workName: 'Fix login' }, 'the record keeps the worktree made for it and the branch Frontier named, fix-login being taken');
@@ -65,7 +65,7 @@ test('create-chat in a project starts its session in a new worktree, its branch 
 
   const sent = value(await call<PromptChatOutput>('prompt-chat', { chatId: created.chatId, prompt: 'carry on' }));
   assert.equal(sent.sessionId, 'session-2');
-  assert.deepEqual(installation.createOptions[1], { runtimeId: 'claude', workerId: 'w1', agentSessionId: 'agent-session-1' }, 'resuming the conversation names neither project nor workspace, as it works where it began');
+  assert.deepEqual(installation.createOptions[1], { runtimeId: 'claude', workerId: 'w1', name: 'Chat with Claude Code', agentSessionId: 'agent-session-1' }, 'resuming the conversation names neither project nor workspace, as it works where it began');
   assert.equal(installation.sessionMap.get('session-2')?.workspaceId(), 'frontier:fix-login-2');
   chat = installation.store.peek(`chats/${created.chatId}`) as ChatRecord;
   assert.equal(chat.sessionId, 'session-2');
@@ -78,12 +78,12 @@ test('create-chat in a project starts its session in a new worktree, its branch 
 test('a chat in a project with no work name takes the branch Frontier names, and one whose agent gave no conversation starts again in that same worktree', async () => {
   const { installation, call } = setup();
   const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', projectId: 'frontier' }));
-  assert.deepEqual(installation.createOptions[0], { runtimeId: 'claude', workerId: 'w1', projectId: 'frontier' });
+  assert.deepEqual(installation.createOptions[0], { runtimeId: 'claude', workerId: 'w1', name: 'Chat with Claude Code', projectId: 'frontier' });
   const record = installation.store.peek(`chats/${created.chatId}`) as ChatRecord;
   assert.deepEqual(record.project, { projectId: 'frontier', title: 'frontier', workspaceId: 'frontier:carve-lantern', branch: 'carve-lantern', workName: null });
   installation.store.seed(`chats/${created.chatId}`, { ...record, sessionId: null, agentSessionId: null, releasedAt: 1 });
   value(await call<PromptChatOutput>('prompt-chat', { chatId: created.chatId, prompt: 'again' }));
-  assert.deepEqual(installation.createOptions[1], { runtimeId: 'claude', workerId: 'w1', workspaceId: 'frontier:carve-lantern' }, 'ended work continues in its own worktree, never a new one');
+  assert.deepEqual(installation.createOptions[1], { runtimeId: 'claude', workerId: 'w1', name: 'Chat with Claude Code', workspaceId: 'frontier:carve-lantern' }, 'ended work continues in its own worktree, never a new one');
   assert.deepEqual(installation.projects[0]?.workspaces.map((workspace) => workspace.branch), [null, 'fix-login', 'carve-lantern']);
 });
 
@@ -92,7 +92,7 @@ test('create-chat on a branch that exists starts its session in a new worktree o
   installation.projects[0]!.branches = ['main', 'release-2'];
   const input = { runtimeId: 'claude', workerId: 'w1', projectId: 'frontier', branch: 'release-2' };
   const created = value(await call<CreateChatOutput>('create-chat', input));
-  assert.deepEqual(installation.createOptions[0], input);
+  assert.deepEqual(installation.createOptions[0], { ...input, name: 'Chat with Claude Code' });
   assert.deepEqual((installation.store.peek(`chats/${created.chatId}`) as ChatRecord).project, { projectId: 'frontier', title: 'frontier', workspaceId: 'frontier:release-2', branch: 'release-2', workName: null, onBranch: 'release-2' });
   const taken = failureOf(await call('create-chat', input));
   assert.deepEqual([taken.field, taken.message], ['branch', 'release-2 is checked out already.']);
@@ -112,11 +112,11 @@ test('create-chat on a branch that exists starts its session in a new worktree o
 test('a chat may share a workspace of a project: its own checkout, or another session\'s worktree, on its branch', async () => {
   const { installation, call } = setup();
   const inCheckout = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', workspaceId: 'frontier:checkout', prompt: 'Read the README' }));
-  assert.deepEqual(installation.createOptions[0], { runtimeId: 'claude', workerId: 'w1', workspaceId: 'frontier:checkout' });
+  assert.deepEqual(installation.createOptions[0], { runtimeId: 'claude', workerId: 'w1', name: 'Read the README', workspaceId: 'frontier:checkout' });
   assert.deepEqual((installation.store.peek(`chats/${inCheckout.chatId}`) as ChatRecord).project, { projectId: 'frontier', title: 'frontier', workspaceId: 'frontier:checkout', branch: null, workName: null });
   assert.equal(installation.sessionMap.get('session-1')?.directory(), '/repo');
   const inWorktree = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', workspaceId: 'frontier:fix-login' }));
-  assert.deepEqual(installation.createOptions[1], { runtimeId: 'claude', workerId: 'w1', workspaceId: 'frontier:fix-login' });
+  assert.deepEqual(installation.createOptions[1], { runtimeId: 'claude', workerId: 'w1', name: 'Chat with Claude Code', workspaceId: 'frontier:fix-login' });
   assert.deepEqual((installation.store.peek(`chats/${inWorktree.chatId}`) as ChatRecord).project, { projectId: 'frontier', title: 'frontier', workspaceId: 'frontier:fix-login', branch: 'fix-login', workName: null });
   assert.deepEqual(installation.projects[0]?.workspaces.map((workspace) => workspace.sessionIds), [['session-1'], ['session-2']]);
 });
@@ -128,6 +128,8 @@ test('a session kept after its agent did not open and its worktree could not be 
   assert.equal(answer.message, 'The agent did not start, and the worktree made for it could not be removed, so the session session-7 was kept, inactive. Ending and deleting that session removes the worktree. The agent could not be opened: no such binary.');
   assert.equal(answer.retriable, false);
   assert.deepEqual(answer.detail, { kind: 'stranded', sessionId: 'session-7' });
+  installation.sessionMap.set('session-7', new FakeSession(installation, 'session-7', { runtimeId: 'claude', workerId: 'w1', name: 'Chat with Claude Code' }, { projectId: null, workspaceId: null, directory: '/kept', branch: null }));
+  assert.match(failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w1', projectId: 'frontier' })).message, /so the session “Chat with Claude Code” was kept, inactive\./, 'a session Frontier names is said by its name');
 });
 
 test('release-chat, the older name of end-chat, ends a chat and answers in its older word, and list-chats says when under both names', async () => {
@@ -166,11 +168,11 @@ test('a chat record kept before Frontier had projects resumes where its conversa
   installation.store.seed('chats/old', { id: 'old', title: 'Old', runtimeId: 'claude', workerId: 'w1', workspace: { workspaceId: 'project', title: 'project', mountedByChat: true }, model: null, agentDefinitionId: null, personaId: null, sessionId: null, agentSessionId: 'agent-old', createdAt: 1, lastPromptAt: null, releasedAt: 2 });
   const sent = value(await call<PromptChatOutput>('prompt-chat', { chatId: 'old', prompt: 'again' }));
   assert.equal(sent.sessionId, 'session-1');
-  assert.deepEqual(installation.createOptions[0], { runtimeId: 'claude', workerId: 'w1', agentSessionId: 'agent-old' });
+  assert.deepEqual(installation.createOptions[0], { runtimeId: 'claude', workerId: 'w1', name: 'Old', agentSessionId: 'agent-old' });
   assert.deepEqual(value(await call('end-chat', { chatId: 'old' })), { ended: true });
   installation.store.seed('chats/older', { id: 'older', title: 'Older', runtimeId: 'claude', workerId: 'w1', workspace: { workspaceId: 'project', title: 'project' }, model: null, agentDefinitionId: null, sessionId: null, agentSessionId: null, createdAt: 1, lastPromptAt: null, releasedAt: 2 });
   value(await call<PromptChatOutput>('prompt-chat', { chatId: 'older', prompt: 'again' }));
-  assert.deepEqual(installation.createOptions[1], { runtimeId: 'claude', workerId: 'w1' });
+  assert.deepEqual(installation.createOptions[1], { runtimeId: 'claude', workerId: 'w1', name: 'Older' });
 });
 
 test('a chat whose session ended elsewhere is resumed by its next prompt, in the agent\'s own session', async () => {
@@ -179,7 +181,7 @@ test('a chat whose session ended elsewhere is resumed by its next prompt, in the
   installation.sessionMap.delete(created.sessionId as string);
   const sent = value(await call<PromptChatOutput>('prompt-chat', { chatId: created.chatId, prompt: [{ type: 'text', text: 'again' }] }));
   assert.equal(sent.sessionId, 'session-2');
-  assert.deepEqual(installation.createOptions[1], { runtimeId: 'claude', workerId: 'w1', agentSessionId: 'agent-session-1' });
+  assert.deepEqual(installation.createOptions[1], { runtimeId: 'claude', workerId: 'w1', name: 'hello', agentSessionId: 'agent-session-1' });
   assert.deepEqual(value(await call<{ sessionId: string }>('resume-chat', { chatId: created.chatId })), { sessionId: 'session-2' });
 });
 
@@ -188,7 +190,7 @@ test('a chat kept with a persona, from before Frontier took Personas out, starts
   installation.store.seed('chats/kept', { id: 'kept', title: 'Kept', runtimeId: 'claude', workerId: 'w1', workspace: null, model: null, agentDefinitionId: null, personaId: 'calm', sessionId: null, agentSessionId: null, createdAt: 1, lastPromptAt: null, releasedAt: 2 });
   const sent = value(await call<PromptChatOutput>('prompt-chat', { chatId: 'kept', prompt: 'again' }));
   assert.equal(sent.sessionId, 'session-1');
-  assert.deepEqual(installation.createOptions[0], { runtimeId: 'claude', workerId: 'w1' });
+  assert.deepEqual(installation.createOptions[0], { runtimeId: 'claude', workerId: 'w1', name: 'Kept' });
 });
 
 test('a prompt sent while a turn runs is queued', async () => {
@@ -624,13 +626,13 @@ const drained = async (): Promise<void> => {
 test('a chat starts with the runtime options chosen, which its record keeps, so a chat resumed on a fresh session starts with them again; options that are not an object of text, numbers and booleans are refused', async () => {
   const { installation, call } = setup();
   const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', prompt: 'Fix the flaky test', runtimeOptions: { confined: true, frontierTools: 'open_page' } }));
-  assert.deepEqual(installation.createOptions[0], { runtimeId: 'claude', workerId: 'w1', runtimeOptions: { confined: true, frontierTools: 'open_page' } });
+  assert.deepEqual(installation.createOptions[0], { runtimeId: 'claude', workerId: 'w1', name: 'Fix the flaky test', runtimeOptions: { confined: true, frontierTools: 'open_page' } });
   assert.deepEqual((installation.store.peek(`chats/${created.chatId}`) as ChatRecord).runtimeOptions, { confined: true, frontierTools: 'open_page' });
   value(await call('end-chat', { chatId: created.chatId }));
   value(await call('resume-chat', { chatId: created.chatId }));
   assert.deepEqual(installation.createOptions[1]?.runtimeOptions, { confined: true, frontierTools: 'open_page' });
   value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', prompt: 'No options', runtimeOptions: {} }));
-  assert.deepEqual(installation.createOptions[2], { runtimeId: 'claude', workerId: 'w1' }, 'no option chosen names none');
+  assert.deepEqual(installation.createOptions[2], { runtimeId: 'claude', workerId: 'w1', name: 'No options' }, 'no option chosen names none');
   for (const runtimeOptions of ['confined', ['confined'], { confined: { deep: true } }, { confined: null }]) {
     assert.equal(failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w1', runtimeOptions })).field, 'runtimeOptions');
   }
@@ -641,7 +643,7 @@ test('a chat starts in the permission mode chosen, which its record keeps throug
   installation.runtimes[0]!.permissionModes = ['ask', 'auto', 'allow'];
   installation.addRuntime('opencode', 'OpenCode', ['w1']);
   const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', prompt: 'Fix the flaky test', permissionMode: 'ask' }));
-  assert.deepEqual(installation.createOptions[0], { runtimeId: 'claude', workerId: 'w1', permissionMode: 'ask' });
+  assert.deepEqual(installation.createOptions[0], { runtimeId: 'claude', workerId: 'w1', name: 'Fix the flaky test', permissionMode: 'ask' });
   const at = `chats/${created.chatId}`;
   assert.equal((installation.store.peek(at) as ChatRecord).permissionMode, 'ask');
   assert.equal(installation.sessionMap.get('session-1')?.permissionMode(), 'ask');
@@ -651,7 +653,7 @@ test('a chat starts in the permission mode chosen, which its record keeps throug
   assert.deepEqual(value(await call('end-chat', { chatId: created.chatId })), { ended: true });
   assert.equal((installation.store.peek(at) as ChatRecord).permissionMode, 'auto');
   const sent = value(await call<PromptChatOutput>('prompt-chat', { chatId: created.chatId, prompt: 'carry on' }));
-  assert.deepEqual(installation.createOptions[1], { runtimeId: 'claude', workerId: 'w1', agentSessionId: 'agent-session-1', permissionMode: 'auto' });
+  assert.deepEqual(installation.createOptions[1], { runtimeId: 'claude', workerId: 'w1', name: 'Fix the flaky test', agentSessionId: 'agent-session-1', permissionMode: 'auto' });
   assert.equal(installation.sessionMap.get(sent.sessionId as string)?.permissionMode(), 'auto');
 
   // A chat started naming none starts in Frontier's default, and its record names none.

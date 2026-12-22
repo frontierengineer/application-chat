@@ -92,7 +92,7 @@ async function open(layout: 'deck' | 'deck-single' | 'deck-touch' | 'compact' | 
   if (setup) await page.evaluate(setup);
   await page.evaluate(`window.mountView(${JSON.stringify(layout)})`);
   if (start && layout.startsWith('deck')) {
-    await page.getByRole('heading', { name: 'Chats' }).waitFor();
+    await page.getByRole('heading', { name: 'Chats', exact: true }).waitFor();
     await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).click();
   }
   return page;
@@ -341,16 +341,16 @@ test('a runtime not signed in on the worker chosen is signed in from the form, w
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
   await page.getByLabel('Prompt', { exact: true }).fill('Fix the login page');
   await page.getByLabel('Worker', { exact: true }).selectOption('w2');
-  await page.getByText('Claude Code is not signed in on Build server. Claude Code is ready on Laptop.').waitFor();
+  await page.locator('[data-part="readiness"][data-tone="warning"]').waitFor();
   assert.equal(await page.getByRole('button', { name: 'Start chat' }).isDisabled(), true);
   await said(page, 'a runtime not signed in');
   await shot(page, 'deck-not-signed-in');
   await page.evaluate('window.modalAnswers.push(false)');
-  await page.getByRole('button', { name: 'Sign in on Build server' }).click();
+  await page.locator('[data-part="sign-in"]').click();
   await eventually(async () => (await page.evaluate<unknown[]>('window.signIns')).length === 1, 'the sign-in to be asked for');
   assert.equal(await page.getByRole('button', { name: 'Start chat' }).isDisabled(), true, 'a sign-in left unfinished changes nothing');
-  await page.getByRole('button', { name: 'Sign in on Build server' }).click();
-  await page.getByText('Claude Code is ready on Build server.').waitFor();
+  await page.locator('[data-part="sign-in"]').click();
+  await page.locator('[data-part="readiness"]:not([data-tone]) frontier-badge[data-tone="success"]').waitFor();
   assert.deepEqual(await page.evaluate('window.signIns.at(-1)'), { runtimeId: claudeCode, workerId: 'w2' });
   assert.equal(await page.getByLabel('Prompt', { exact: true }).inputValue(), 'Fix the login page');
   assert.equal(await page.getByLabel('Worker', { exact: true }).inputValue(), 'w2');
@@ -887,8 +887,15 @@ test('the commands the agent offers show in the composer bar once it lists them,
 
 test('the compact panel shows the list or one chat at a time, with a way back', {}, async () => {
   const page = await open('compact', { width: 390, height: 780 });
-  await page.getByRole('heading', { name: 'Chats' }).waitFor();
-  assert.equal(await page.getByText('No chats yet.', { exact: true }).isVisible(), true, 'the empty list says so and nothing more');
+  await page.getByRole('heading', { name: 'Chats', exact: true }).waitFor();
+  const none = page.locator('.list-pane frontier-empty');
+  assert.deepEqual(
+    await none.evaluate((empty) => [...empty.children].map((child) => `${child.localName}:${(child.textContent ?? '').trim()}`)),
+    ['svg:', 'h2:No chats yet', 'button:New chat'],
+    'the empty list is its icon, its heading and the act that fills it',
+  );
+  assert.equal(await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).count(), 1, 'the act stands once while the list is empty');
+  assert.equal(await page.locator('.list-pane frontier-list').isVisible(), false, 'no list is drawn beside the empty one');
   await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).click();
   await page.getByLabel('Prompt', { exact: true }).fill('Check on the nightly build');
   await page.getByLabel('Prompt', { exact: true }).press('Enter');
@@ -901,12 +908,12 @@ test('the compact panel shows the list or one chat at a time, with a way back', 
   assert.equal(await page.getByText('The nightly build is green.').count(), 1, 'what streamed in stays when the agent cannot replay');
   await shot(page, 'compact-chat');
   await page.getByRole('button', { name: 'Back to chats' }).click();
-  await page.getByRole('heading', { name: 'Chats' }).waitFor();
+  await page.getByRole('heading', { name: 'Chats', exact: true }).waitFor();
   assert.equal(await page.locator('.list-pane [data-part="row"] [data-part="title"]').first().textContent(), 'Check on the nightly build');
   await shot(page, 'compact-list');
   const chatId = await page.evaluate<string>("(async () => (await window.installation.store.list('chats/')).value[0].slice('chats/'.length))()");
   await page.evaluate(`window.setPanelValues({ chat: 'not-a-chat' })`);
-  assert.equal(await page.getByRole('heading', { name: 'Chats' }).isVisible(), true, 'a chat that Chat does not have is not followed');
+  assert.equal(await page.getByRole('heading', { name: 'Chats', exact: true }).isVisible(), true, 'a chat that Chat does not have is not followed');
   await page.evaluate(`window.setPanelValues({ chat: ${JSON.stringify(chatId)} })`);
   await page.getByRole('button', { name: 'Back to chats' }).waitFor();
   await page.close();
@@ -953,7 +960,7 @@ const holds = async (check: () => Promise<void>) => {
 const detailOf = (page: Page, title: string) => page.locator('.list-pane [data-part="row"]', { has: page.locator('[data-part="title"]', { hasText: title }) }).locator('[data-part="detail"]').textContent();
 
 test('Chats lists its chats and the sessions no chat runs in a group per project by default, those in no project last, or by when last active or created, by name, or per runtime or worker, as the Surface last chose', {}, async () => {
-  const page = await open('deck', undefined, `${fiveChats}.then(() => window.installation.context({}).sessions.create({ runtimeId: 'github.com/frontierengineer/application-claude-code', workerId: 'w1' }))`);
+  const page = await open('deck', undefined, `${fiveChats}.then(() => window.installation.context({}).sessions.create({ runtimeId: 'github.com/frontierengineer/application-claude-code', workerId: 'w1', name: 'Sweep the docs' }))`);
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
   await page.locator('.list-pane [data-part="row"]').first().waitFor();
   assert.equal(await page.getByRole('tree', { name: 'Chats', exact: true }).count(), 1, 'the list is the Design System\'s, named Chats, a tree of its groups');
@@ -962,28 +969,28 @@ test('Chats lists its chats and the sessions no chat runs in a group per project
   await holds(async () => assert.deepEqual(await listed(page), [
     ['Frontier app', 'Fix the login race', 'Review the release'],
     ['tools', 'Speed up the build'],
-    ['No project', 'Claude Code session', 'Tidy the docs', 'An old question'],
+    ['No project', 'Sweep the docs', 'Tidy the docs', 'An old question'],
   ], 'a group per project headed by its name as it is now, or as it was where Frontier no longer knows it, each most recently active first, a session no chat runs among them'));
   await holds(async () => assert.match((await detailOf(page, 'Fix the login race')) ?? '', /^Claude Code · fix-login · 1 hr\. ago$/, 'a chat says its branch, not the project its group names'));
-  await holds(async () => assert.match((await detailOf(page, 'Claude Code session')) ?? '', /^Laptop · /, 'a session no chat runs says its worker'));
+  await holds(async () => assert.match((await detailOf(page, 'Sweep the docs')) ?? '', /^Laptop · /, 'a session no chat runs is listed by its name and says its worker'));
   await said(page, 'the list by project');
   await shot(page, 'deck-list-by-project');
 
   const order = listBy(page);
   await order.selectOption('active');
-  await holds(async () => assert.deepEqual(await listed(page), [['', 'Claude Code session', 'Fix the login race', 'Speed up the build', 'Tidy the docs', 'Review the release', 'An old question']], 'most recently active first, in no group'));
+  await holds(async () => assert.deepEqual(await listed(page), [['', 'Sweep the docs', 'Fix the login race', 'Speed up the build', 'Tidy the docs', 'Review the release', 'An old question']], 'most recently active first, in no group'));
   await holds(async () => assert.equal(await page.getByRole('listbox', { name: 'Chats', exact: true }).count(), 1, 'in no group the list is a list box'));
   await holds(async () => assert.match((await detailOf(page, 'Fix the login race')) ?? '', /^Claude Code · Frontier app · fix-login · /, 'in no group a chat names its project'));
   await order.selectOption('created');
-  await holds(async () => assert.deepEqual(await listed(page), [['', 'Claude Code session', 'Review the release', 'Speed up the build', 'Tidy the docs', 'Fix the login race', 'An old question']], 'most recently created first'));
+  await holds(async () => assert.deepEqual(await listed(page), [['', 'Sweep the docs', 'Review the release', 'Speed up the build', 'Tidy the docs', 'Fix the login race', 'An old question']], 'most recently created first'));
   await holds(async () => assert.match((await detailOf(page, 'Review the release')) ?? '', /· 1 hr\. ago$/, 'listed by when created, a chat says when it was created'));
   await order.selectOption('title');
-  await holds(async () => assert.deepEqual(await listed(page), [['', 'An old question', 'Claude Code session', 'Fix the login race', 'Review the release', 'Speed up the build', 'Tidy the docs']], 'by name, A to Z'));
+  await holds(async () => assert.deepEqual(await listed(page), [['', 'An old question', 'Fix the login race', 'Review the release', 'Speed up the build', 'Sweep the docs', 'Tidy the docs']], 'by name, A to Z'));
   await order.selectOption('runtime');
-  await holds(async () => assert.deepEqual(await listed(page), [['Claude Code', 'Claude Code session', 'Fix the login race', 'Speed up the build', 'An old question'], ['OpenCode', 'Tidy the docs', 'Review the release']]));
+  await holds(async () => assert.deepEqual(await listed(page), [['Claude Code', 'Sweep the docs', 'Fix the login race', 'Speed up the build', 'An old question'], ['OpenCode', 'Tidy the docs', 'Review the release']]));
   await holds(async () => assert.match((await detailOf(page, 'Fix the login race')) ?? '', /^Laptop · Frontier app · fix-login · /, 'in a runtime\'s group a chat names its worker instead'));
   await order.selectOption('worker');
-  await holds(async () => assert.deepEqual(await listed(page), [['Build server', 'Speed up the build'], ['Laptop', 'Claude Code session', 'Fix the login race', 'Tidy the docs', 'Review the release', 'An old question']]));
+  await holds(async () => assert.deepEqual(await listed(page), [['Build server', 'Speed up the build'], ['Laptop', 'Sweep the docs', 'Fix the login race', 'Tidy the docs', 'Review the release', 'An old question']]));
   await said(page, 'the list by worker');
   assert.equal(await page.evaluate("window.surfacePreferences.get('listOrder')"), 'worker', 'the Surface keeps the choice');
   await page.getByLabel('Find a chat', { exact: true }).fill('build server');
@@ -991,6 +998,16 @@ test('Chats lists its chats and the sessions no chat runs in a group per project
   await page.locator('.list-pane [data-part="row"]', { hasText: 'Speed up the build' }).press('Enter');
   await page.locator('.conversation-header h2', { hasText: 'Speed up the build' }).waitFor();
   await eventually(async () => (await page.locator('.list-pane [data-part="row"][aria-selected="true"] [data-part="title"]').textContent().catch(() => null)) === 'Speed up the build', 'Enter to open the chat in focus, and the list to mark it');
+  await page.getByLabel('Find a chat', { exact: true }).fill('sweep');
+  await holds(async () => assert.deepEqual(await listed(page), [['Laptop', 'Sweep the docs']], 'a session no chat runs is found by its name'));
+  await page.locator('.list-pane [data-part="row"]', { hasText: 'Sweep the docs' }).press('Enter');
+  await page.locator('.conversation-header h2', { hasText: 'Sweep the docs' }).waitFor();
+  await page.evaluate("window.modalAnswers.push({ title: 'Docs, swept' })");
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
+  await page.locator('.conversation-header h2', { hasText: 'Docs, swept' }).waitFor();
+  await page.getByLabel('Find a chat', { exact: true }).fill('');
+  await eventually(async () => (await listed(page)).flat().includes('Docs, swept'), 'the list to say the session\'s new name');
   await page.close();
 
   const again = await open('deck', undefined, `${fiveChats}.then(() => window.surfacePreferences.set('listOrder', 'created'))`, false);
@@ -1033,12 +1050,12 @@ test('a person shuts a project by its heading and the Surface keeps it shut, unt
 test('with no runtime installed, or no worker paired, the new chat form is an icon, a heading and Check again, explaining nothing', {}, async () => {
   const page = await open('deck', undefined, 'window.installation.runtimes.length = 0');
   await page.getByRole('heading', { name: 'No runtime yet' }).waitFor();
-  assert.deepEqual(await emptyViews(page), [['icon', 'h2 No runtime yet', 'button Check again']]);
+  assert.deepEqual(await emptyViews(page), [['icon', 'h2 No chats yet', 'button New chat'], ['icon', 'h2 No runtime yet', 'button Check again']]);
   await shot(page, 'deck-no-runtime');
   await page.close();
   const unpaired = await open('deck', undefined, 'window.installation.workers.length = 0');
   await unpaired.getByRole('heading', { name: 'No worker yet' }).waitFor();
-  assert.deepEqual(await emptyViews(unpaired), [['icon', 'h2 No worker yet', 'button Check again']]);
+  assert.deepEqual(await emptyViews(unpaired), [['icon', 'h2 No chats yet', 'button New chat'], ['icon', 'h2 No worker yet', 'button Check again']]);
   await shot(unpaired, 'deck-no-worker');
   await unpaired.close();
 });
@@ -1129,7 +1146,7 @@ test('the Chat panel works at its least width, a phone\'s: a chat starts, its co
 
 test('a chat pressed in Chats opens as a tab named by the chat; pressed again its tab comes forward; another chat and a new chat each get a tab', {}, async () => {
   const page = await open('deck', undefined, '', false);
-  await page.getByRole('heading', { name: 'Chats' }).waitFor();
+  await page.getByRole('heading', { name: 'Chats', exact: true }).waitFor();
   assert.deepEqual(await tabs(page), [], 'the preset\'s Target starts empty');
   assert.equal(await page.locator('main').count(), 0, 'and the Chats panel is outside it');
 
@@ -1192,6 +1209,7 @@ test('a tab follows its chat\'s name, and one whose chat is removed closes itsel
   await page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
   await page.locator('.conversation-header h2', { hasText: 'How the build works' }).waitFor();
   await eventually(async () => JSON.stringify((await tabs(page)).map((tab) => tab.title)) === JSON.stringify(['Fix the flaky login test', 'How the build works']), 'the tab to take the chat\'s new name');
+  await eventually(async () => (await page.evaluate("[...window.installation.sessionMap.values()].map((session) => session.named)") as string[]).join() === 'Fix the flaky login test,How the build works', 'each chat\'s session to be named as its chat, the renamed one again');
 
   await page.getByRole('button', { name: 'More' }).click();
   await page.getByRole('menuitem', { name: 'Remove', exact: true }).click();
@@ -1275,11 +1293,11 @@ test('on a Surface that cannot show the Chat panel, a chat opens in the compact 
 
 test('with no Target in its Deck, a Chat panel a person placed shows what is chosen in it, in place', {}, async () => {
   const page = await open('compact', { width: 390, height: 780 });
-  await page.getByRole('heading', { name: 'Chats' }).waitFor();
+  await page.getByRole('heading', { name: 'Chats', exact: true }).waitFor();
   await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).click();
   await startChat(page, 'Check on the nightly build');
   await page.getByRole('button', { name: 'Back to chats' }).click();
-  await page.getByRole('heading', { name: 'Chats' }).waitFor();
+  await page.getByRole('heading', { name: 'Chats', exact: true }).waitFor();
   await page.locator('.list-pane [data-part="row"]').first().click();
   await page.locator('.conversation-header h2', { hasText: 'Check on the nightly build' }).waitFor();
   assert.deepEqual(await openedIn(page), [], 'a panel outside every Target opens nothing');
@@ -1290,7 +1308,7 @@ test('with no Target in its Deck, a Chat panel a person placed shows what is cho
 
 test('in the compact panel every button of the composer is a finger\'s size both ways, and all of them fit its narrowest', {}, async () => {
   const page = await open('compact', { width: 390, height: 780 });
-  await page.getByRole('heading', { name: 'Chats' }).waitFor();
+  await page.getByRole('heading', { name: 'Chats', exact: true }).waitFor();
   await page.locator('.list-pane').getByRole('button', { name: 'New chat' }).click();
   await page.getByLabel('Prompt', { exact: true }).fill('Check on the nightly build');
   await page.getByLabel('Prompt', { exact: true }).press('Enter');
@@ -1658,8 +1676,8 @@ test('real-time talk with no transcriber placed says why, and the toggle stays o
 });
 
 test('a conversation with nothing in it yet is an icon and a heading over the composer, explaining nothing', {}, async () => {
-  const page = await open('deck', undefined, "window.installation.context({}).sessions.create({ runtimeId: 'github.com/frontierengineer/application-claude-code', workerId: 'w1' })", false);
-  await page.locator('.list-pane').getByRole('treeitem', { name: 'Claude Code session', exact: true }).click();
+  const page = await open('deck', undefined, "window.installation.context({}).sessions.create({ runtimeId: 'github.com/frontierengineer/application-claude-code', workerId: 'w1', name: 'Of no chat' })", false);
+  await page.locator('.list-pane').getByRole('treeitem', { name: 'Of no chat', exact: true }).click();
   await page.getByRole('heading', { name: 'Nothing here yet' }).waitFor();
   assert.deepEqual(await emptyViews(page), [['icon', 'h2 Nothing here yet']]);
   await shot(page, 'deck-conversation-empty');
@@ -1676,8 +1694,8 @@ test('a File panel placed with no file chosen is an icon and a heading, explaini
 });
 
 test('a public session no chat runs is told of real time too: the rules with the first turn spoken to it here, the marker with the next', {}, async () => {
-  const page = await open('deck', undefined, "window.installation.context({}).sessions.create({ runtimeId: 'github.com/frontierengineer/application-claude-code', workerId: 'w1' })", false);
-  await page.locator('.list-pane').getByRole('treeitem', { name: 'Claude Code session', exact: true }).click();
+  const page = await open('deck', undefined, "window.installation.context({}).sessions.create({ runtimeId: 'github.com/frontierengineer/application-claude-code', workerId: 'w1', name: 'Of no chat' })", false);
+  await page.locator('.list-pane').getByRole('treeitem', { name: 'Of no chat', exact: true }).click();
   await page.getByRole('button', { name: 'Talk in real time' }).click();
   await page.locator('.realtime-status', { hasText: 'Listening' }).waitFor();
   await speak(page, 'u1', 'What are you doing?');

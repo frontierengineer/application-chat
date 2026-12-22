@@ -9,7 +9,7 @@ import type {
 } from '../../../application';
 import type { Attachment } from '../attachments.ts';
 import { type Target, fieldsOf, fieldsOfNew, inTarget, onChatShown, openFile, openInChat, requestFor, requestForNew } from '../link.ts';
-import { type ChatPrompt, type ChatRecord, type PromptChatOutput, applicationId, chatKey, newId, projectLabel } from '../shared.ts';
+import { type ChatPrompt, type ChatRecord, type PromptChatOutput, applicationId, chatKey, newId, projectLabel, sessionName } from '../shared.ts';
 import { losesRules, spokenPrompt } from '../spoken.ts';
 import { failure, text } from '../text.ts';
 import { type ChatHandle, Conversation, type ConversationHost, type Width } from './conversation.ts';
@@ -69,6 +69,8 @@ export class ChatApp {
   private redrawQueued = false;
   private readonly list: FrontierList;
   private readonly sidebar: HTMLElement;
+  private readonly listNew: HTMLElement;
+  private readonly listEmpty: HTMLElement;
   private readonly root: HTMLElement;
   private readonly pending = new Map<string, string>();
   // The files each started chat's first prompt went with, held here only, until its agent has them or refused them.
@@ -119,15 +121,21 @@ export class ChatApp {
       this.filter = search.value.trim().toLowerCase();
       this.drawList();
     });
+    this.listNew = h('button', { type: 'button', 'data-variant': 'primary', 'data-size': 'small', 'aria-description': t('info.new'), ...info(t('list.new'), t('info.new')), onclick: () => this.selectNew() }, icon('plus'), t('list.new'));
+    this.listEmpty = ds('frontier-empty', { hidden: true },
+      icon('chat'),
+      h('h2', {}, t('list.empty')),
+      h('button', { type: 'button', 'data-variant': 'primary', 'aria-description': t('info.new'), ...info(t('list.new'), t('info.new')), onclick: () => this.selectNew() }, icon('plus'), t('list.new')),
+    );
     this.sidebar = h('nav', { class: 'list-pane', 'aria-label': t('list.label') },
       ds('frontier-stack', { fill: true, gap: '0' },
         ds('frontier-row', { padding: '3' },
           h('h1', {}, t('list.heading')),
           ds('frontier-spacer'),
-          h('button', { type: 'button', 'data-variant': 'primary', 'data-size': 'small', 'aria-description': t('info.new'), ...info(t('list.new'), t('info.new')), onclick: () => this.selectNew() }, icon('plus'), t('list.new')),
+          this.listNew,
         ),
         ds('frontier-row', { padding: '3', style: 'padding-block-start: 0' }, search),
-        ds('frontier-scroll', {}, ds('frontier-stack', { padding: '2', gap: '1' }, this.list)),
+        ds('frontier-scroll', {}, ds('frontier-stack', { padding: '2', gap: '1' }, this.list, this.listEmpty)),
       ),
     );
     this.root = h('div', { class: `chat ${layout}` });
@@ -326,9 +334,23 @@ export class ChatApp {
     if (selection?.kind === 'chat') return this.chats.get(selection.id)?.title ?? '';
     if (selection?.kind === 'session') {
       const session = this.sessions.get(selection.id);
-      return session ? this.t('list.session_title', { runtime: this.runtimeTitle(session.runtimeId) }) : '';
+      return session ? this.sessionTitle(session) : '';
     }
     return '';
+  }
+
+  // What a session no chat runs is called: its name, or from a Frontier that names none, its runtime's.
+  private sessionTitle(session: Session): string {
+    return session.name?.() ?? this.t('list.session_title', { runtime: this.runtimeTitle(session.runtimeId) });
+  }
+
+  // A chat's session is named as the chat is; a name Frontier did not keep leaves the chat's own name standing.
+  private async nameSession(chatId: string, title: string): Promise<void> {
+    const sessionId = this.chats.get(chatId)?.sessionId ?? null;
+    const session = sessionId === null ? undefined : this.sessions.get(sessionId);
+    if (!session?.rename) return;
+    const renamed = await session.rename(sessionName(title));
+    if (!renamed.ok) void this.context.logger.warn('A chat\'s session was not renamed with it', { chatId, reason: renamed.message });
   }
 
   private requestOf(selection: Exclude<Selection, null>): OpenRequest | Promise<OpenRequest> {
@@ -504,9 +526,9 @@ export class ChatApp {
       });
     const chatSessions = new Set([...this.chats.values()].map((chat) => chat.sessionId).filter(Boolean));
     const sessions = [...this.sessions.values()]
-      .filter((session) => !chatSessions.has(session.id) && !this.isStarting(session) && session.visibility === 'public' && matches(`${this.runtimeTitle(session.runtimeId)} ${this.workerTitle(session.workerId)}`))
+      .filter((session) => !chatSessions.has(session.id) && !this.isStarting(session) && session.visibility === 'public' && matches(`${this.sessionTitle(session)} ${this.runtimeTitle(session.runtimeId)} ${this.workerTitle(session.workerId)}`))
       .map((session) => {
-        const title = t('list.session_title', { runtime: this.runtimeTitle(session.runtimeId) });
+        const title = this.sessionTitle(session);
         const projectId = session.projectId();
         const project = projectId === null ? null : this.projectNames.get(projectId) ?? projectId;
         const active = session.lastPromptAt() ?? session.createdAt;
@@ -529,7 +551,11 @@ export class ChatApp {
     this.listShown = selected;
     if (selected === null) this.list.removeAttribute('selected');
     else this.list.setAttribute('selected', selected);
-    this.list.setAttribute('empty', this.filter === '' ? t('list.empty') : t('list.no_match'));
+    this.list.setAttribute('empty', t('list.no_match'));
+    const none = this.filter === '' && chats.length + sessions.length === 0;
+    this.list.hidden = none;
+    this.listNew.hidden = none;
+    this.listEmpty.hidden = !none;
   }
 
   private shutGroups(): string[] {
@@ -627,7 +653,11 @@ export class ChatApp {
           if (answer.ok && answer.value.sessionId !== null) await this.reloadSession(answer.value.sessionId, 'added');
           return answer.ok ? { ok: true, value: undefined } : answer;
         },
-        rename: (title: string) => this.changeChat(chat.id, (current) => ({ ...current, title })),
+        rename: async (title: string) => {
+          const changed = await this.changeChat(chat.id, (current) => ({ ...current, title }));
+          if (changed.ok) await this.nameSession(chat.id, title);
+          return changed;
+        },
         remove: async () => {
           const answer = await this.call('remove-chat', { chatId: chat.id });
           if (answer.ok) {
@@ -646,7 +676,7 @@ export class ChatApp {
       return {
         key: `session:${id}`,
         record: null,
-        title: () => this.t('list.session_title', { runtime: this.runtimeTitle(first.runtimeId) }),
+        title: () => this.sessionTitle(session() ?? first),
         runtimeId: first.runtimeId,
         workerId: first.workerId,
         meta: () => this.t('conversation.on_worker', { runtime: this.runtimeTitle(first.runtimeId), worker: this.workerTitle(first.workerId) }),
@@ -671,7 +701,7 @@ export class ChatApp {
           return this.context.sessions.end(id);
         },
         resume: null,
-        rename: null,
+        rename: first.rename ? async (title: string) => (await session()?.rename?.(title)) ?? failure(this.t('app.session_gone'), false) : null,
         remove: null,
       };
     }

@@ -197,6 +197,12 @@ export function titleFrom(prompt: ChatPrompt | undefined, fallback: string): str
   return line.length > 60 ? `${line.slice(0, 59).trimEnd()}…` : line;
 }
 
+// A chat's title as its session is named: Frontier keeps a session's name to 60 characters.
+export function sessionName(title: string): string {
+  const name = title.trim();
+  return name.length > 60 ? `${name.slice(0, 59).trimEnd()}…` : name;
+}
+
 export function newId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');

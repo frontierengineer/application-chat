@@ -19,6 +19,8 @@ body { overflow: hidden; background: var(--frontier-color-background); }
 .list-pane { background: var(--frontier-color-surface-sunken); border-radius: var(--frontier-radius-none); min-inline-size: 0; }
 .list-pane h1 { font-size: var(--frontier-font-size-heading-3); margin: 0; }
 .list-pane input[type="search"] { inline-size: 100%; box-sizing: border-box; }
+.list-pane [hidden] { display: none; }
+.list-pane frontier-empty { margin-block-start: var(--frontier-space-8); }
 .main { min-inline-size: 0; min-block-size: 0; background: var(--frontier-color-background); border-radius: var(--frontier-radius-none); }
 frontier-badge[data-state="running"]::before { animation: chat-pulse var(--chat-pulse) ease-in-out infinite; }
 

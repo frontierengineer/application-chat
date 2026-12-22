@@ -18,14 +18,14 @@
       {
         "id": "chat",
         "title": "Chat",
-        "description": "One chat with an agent: its conversation, as it runs, and the composer. Opens on the chat chosen in Chats, its tab named by the chat.",
+        "description": "One chat with an agent, its conversation as it runs and the composer, opened on the chat chosen in Chats with its tab named by the chat.",
         "icon": [{ "d": "M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H9l-4 3.5V6a1 1 0 0 1 1-1z", "kind": "outline" }],
         "minWidth": 320,
         "minHeight": 360,
         "inputs": ["keyboard"],
         "fields": [
-          { "type": "select", "key": "chat", "label": "Chat", "description": "The chat this panel shows. Empty shows the last one you chose in a panel placed like this one.", "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "chats" }, "noneLabel": "The last one chosen", "emptyHint": "There are no chats yet." },
-          { "type": "select", "key": "sessionId", "label": "Session", "description": "The session this panel opens on, where no chat is chosen above; a session a chat runs shows as that chat. A panel showing a chat keeps its session here, so the Sessions view finds it.", "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "sessions" }, "noneLabel": "None", "emptyHint": "There are no sessions yet." }
+          { "type": "select", "key": "chat", "label": "Chat", "description": "The chat this panel shows; left empty, it shows the last one you chose in a panel placed like this one.", "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "chats" }, "noneLabel": "The last one chosen", "emptyHint": "There are no chats yet." },
+          { "type": "select", "key": "sessionId", "label": "Session", "description": "The session this panel opens on where no chat is chosen above, a session a chat runs showing as that chat; a panel showing a chat keeps its session here, so the Sessions view finds it.", "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "sessions" }, "noneLabel": "None", "emptyHint": "There are no sessions yet." }
         ]
       },
       {
@@ -45,19 +45,19 @@
         "minWidth": 320,
         "minHeight": 400,
         "fields": [
-          { "type": "select", "key": "chat", "label": "Chat", "description": "The chat this panel shows. Empty shows the last one you chose in a panel placed like this one.", "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "chats" }, "noneLabel": "The last one chosen", "emptyHint": "There are no chats yet." },
-          { "type": "select", "key": "sessionId", "label": "Session", "description": "The session this panel opens on, where no chat is chosen above; a session a chat runs shows as that chat. A panel showing a chat keeps its session here, so the Sessions view finds it.", "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "sessions" }, "noneLabel": "None", "emptyHint": "There are no sessions yet." }
+          { "type": "select", "key": "chat", "label": "Chat", "description": "The chat this panel shows; left empty, it shows the last one you chose in a panel placed like this one.", "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "chats" }, "noneLabel": "The last one chosen", "emptyHint": "There are no chats yet." },
+          { "type": "select", "key": "sessionId", "label": "Session", "description": "The session this panel opens on where no chat is chosen above, a session a chat runs showing as that chat; a panel showing a chat keeps its session here, so the Sessions view finds it.", "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "sessions" }, "noneLabel": "None", "emptyHint": "There are no sessions yet." }
         ]
       },
       {
         "id": "file",
         "title": "File",
-        "description": "A file an agent named in a chat, read-only, at the line it named, as it is in the directory the chat's session works in. Opens when a file in a chat's conversation is pressed that none of your file editors opens, its tab named by the file's path.",
+        "description": "A file an agent named in a chat, read-only, at the line it named, as it is in the directory the chat's session works in; it opens when a file pressed in a chat's conversation is one none of your file editors opens, its tab named by the file's path.",
         "icon": [{ "d": "M6 3h8l4 4v14H6z", "kind": "outline" }, { "d": "M14 3v4h4", "kind": "outline" }, { "d": "M9 13h6M9 17h6", "kind": "outline" }],
         "minWidth": 240,
         "minHeight": 160,
         "fields": [
-          { "type": "select", "key": "sessionId", "label": "Session", "description": "The session whose directory holds the file. A session a chat runs shows as that chat.", "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "sessions" }, "noneLabel": "None", "emptyHint": "There are no sessions yet." },
+          { "type": "select", "key": "sessionId", "label": "Session", "description": "The session whose directory holds the file, a session a chat runs showing as that chat.", "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "sessions" }, "noneLabel": "None", "emptyHint": "There are no sessions yet." },
           { "type": "text", "key": "path", "label": "File", "description": "The file's path in the session's directory, or its absolute path on the session's worker." },
           { "type": "number", "key": "line", "label": "Line", "description": "The line shown first, from 1; empty shows the file from its top." }
         ]
@@ -91,7 +91,7 @@
       {
         "id": "prompt-chat",
         "title": "Send to a chat",
-        "description": "Sends a prompt to a chat's agent, resuming the chat first if it was ended. The prompt waits its turn while the agent is busy.",
+        "description": "Sends a prompt to a chat's agent, resuming the chat first if it was ended; the prompt waits its turn while the agent is busy.",
         "input": [
           { "type": "select", "key": "chat", "label": "Chat", "required": true, "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "chats" }, "emptyHint": "There are no chats yet." },
           { "type": "text", "key": "prompt", "label": "Prompt", "required": true }
@@ -100,7 +100,7 @@
       {
         "id": "release-chat",
         "title": "End chat",
-        "description": "Stops a chat's agent. The conversation and the files where it worked are kept, and the next prompt resumes it.",
+        "description": "Stops a chat's agent, keeping the conversation and the files where it worked, so the next prompt resumes it.",
         "input": [
           { "type": "select", "key": "chat", "label": "Chat", "required": true, "choices": { "applicationId": "github.com/frontierengineer/application-chat", "optionSourceId": "chats" }, "emptyHint": "There are no chats yet." }
         ]
@@ -108,7 +108,7 @@
       {
         "id": "open-approval",
         "title": "Open the chat waiting for approval",
-        "description": "Opens the chat whose agent has waited longest for your approval, in a target of the deck shown, where its request is answered. Says so when no chat waits."
+        "description": "Opens the chat whose agent has waited longest for your approval, in a target of the deck shown, where its request is answered, and says so when no chat waits."
       }
     ],
     "badges": [

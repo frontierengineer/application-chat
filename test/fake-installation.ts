@@ -169,6 +169,9 @@ export class FakeSession {
   readonly files: ReturnType<typeof fakeFiles>;
   readonly options: SessionCreateOptions;
   agentId: string | null;
+  // What it is called: the name given as it started, else its work name, its branch or its runtime's title.
+  named: string;
+  nameFailure: Failure | null = null;
   active = true;
   reason: string | null = null;
   // Empty until the agent reports its modes, which it does once it opens, after the session is created.
@@ -213,6 +216,15 @@ export class FakeSession {
     this.files = fakeFiles(installation, id, () => this.place.directory);
     this.agentId = options.agentSessionId ?? `agent-${id}`;
     this.permissionModeState = options.permissionMode ?? 'allow';
+    this.named = options.name ?? options.workName ?? place.branch ?? installation.runtimes.find((runtime) => runtime.id === options.runtimeId)?.title ?? options.runtimeId;
+  }
+
+  name(): string { return this.named; }
+  async rename(name: string): Promise<Result> {
+    if (this.nameFailure) return this.nameFailure;
+    this.named = name;
+    this.installation.changed('session', this.id);
+    return { ok: true, value: undefined };
   }
 
   projectId(): string | null { return this.place.projectId; }
@@ -554,7 +566,7 @@ export class FakeInstallation {
     const ok = <T>(value: T): Result<T> => ({ ok: true, value });
     return {
       applicationId: 'github.com/frontierengineer/application-chat',
-      translate: (token: string) => translations[token] ?? token,
+      translate: (token: string, values: Record<string, string | number> = {}) => (translations[token] ?? token).replace(/\{([a-z]\w*)\}/g, (whole: string, name: string) => (name in values ? String(values[name]) : whole)),
       store: this.store,
       logger: { debug: async () => {}, info: async () => {}, warn: async () => {}, error: async () => {} },
       notifications: {

@@ -15,7 +15,7 @@ function surface(options: { held?: readonly DeckPanel[]; answers?: Record<string
   const asked: { panelId: string; request: OpenRequest }[] = [];
   const called: { methodId: string; input: unknown }[] = [];
   const context = {
-    translate: (token: string) => translations[token] ?? token,
+    translate: (token: string, values: Record<string, string | number> = {}) => (translations[token] ?? token).replace(/\{([a-z]\w*)\}/g, (whole: string, name: string) => (name in values ? String(values[name]) : whole)),
     panels: {
       inDeck: async () => ({ ok: true as const, value: options.held ?? [] }),
       open: async (panelId: string, request: OpenRequest) => {

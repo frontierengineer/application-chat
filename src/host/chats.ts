@@ -27,6 +27,7 @@ import {
   newId,
   promptText,
   startsAfresh,
+  sessionName,
   titleFrom,
   type UnsentPrompt,
 } from '../shared.ts';
@@ -144,6 +145,8 @@ async function sessionOf(context: MethodCallContext, chat: ChatRecord): Promise<
 // new worktree of the chat's project, on the branch the chat names or one named from the work name, until then, or else in a folder of its own.
 function sessionOptions(chat: ChatRecord): SessionCreateOptions {
   const options: SessionCreateOptions = { runtimeId: chat.runtimeId, workerId: chat.workerId };
+  const name = sessionName(chat.title);
+  if (name !== '') options.name = name;
   const project = chat.project ?? null;
   if (chat.agentSessionId) options.agentSessionId = chat.agentSessionId;
   else if (project?.workspaceId) options.workspaceId = project.workspaceId;
@@ -168,8 +171,12 @@ function withWorkspace(chat: ChatRecord, session: Session): ChatRecord {
   return { ...chat, project: { ...project, workspaceId, branch: session.branch() ?? project.branch } };
 }
 
-// Who holds a session, as the person knows it: the chat it runs, or its id when no chat of theirs runs it.
+// Who holds a session, as the person knows it: its name, or from a Frontier that names none the chat it runs, or its
+// id when no chat of theirs runs it.
 async function holderName(context: MethodCallContext, sessionId: string): Promise<string> {
+  const held = await context.sessions.get(sessionId);
+  const name = held.ok ? held.value.name?.() : undefined;
+  if (name !== undefined) return t(context, 'error.holder_named', { name });
   const listed = await listChats(context);
   const chat = 'ok' in listed ? undefined : listed.chats.find((entry) => entry.sessionId === sessionId);
   return chat ? t(context, 'error.holder_chat', { title: chat.title, sessionId }) : sessionId;

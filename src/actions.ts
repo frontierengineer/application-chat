@@ -147,7 +147,7 @@ export async function listSessionChoices(context: OptionSourceContext): Promise<
     .sort((a, b) => (b.lastPromptAt() ?? b.createdAt) - (a.lastPromptAt() ?? a.createdAt))
     .map((session) => ({
       value: session.id,
-      label: titles.get(session.id) ?? text(context, 'list.session_title', { runtime: runtimeTitle(session.runtimeId) }),
+      label: titles.get(session.id) ?? session.name?.() ?? text(context, 'list.session_title', { runtime: runtimeTitle(session.runtimeId) }),
       description: text(context, session.isActive() ? 'state.session_active' : 'state.session_inactive'),
     }));
 }

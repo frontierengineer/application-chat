@@ -938,7 +938,7 @@ export class Conversation {
 
   private async rename(): Promise<void> {
     if (!this.handle.rename) return;
-    const title = await this.host.promptName(this.host.t('conversation.rename_title'), this.handle.title());
+    const title = await this.host.promptName(this.host.t(this.handle.record === null ? 'conversation.rename_session_title' : 'conversation.rename_title'), this.handle.title());
     if (title === null || title.trim() === '') return;
     this.reportAction(this.titled('failed.rename'), await this.handle.rename(title.trim()));
   }
