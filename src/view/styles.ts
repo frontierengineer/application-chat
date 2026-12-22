@@ -34,6 +34,8 @@ frontier-badge[data-state="running"]::before { animation: chat-pulse var(--chat-
 
 .transcript { inline-size: 100%; max-inline-size: 860px; margin-inline: auto; box-sizing: border-box; min-block-size: 100%; }
 .jump { position: sticky; inset-block-end: var(--frontier-space-2); align-self: center; box-shadow: var(--frontier-shadow-overlay); }
+/* The first prompt is drawn as a turn before its agent has it, and no agent works on it yet. */
+.main[data-starting] frontier-transcript [data-part="working"] { display: none; }
 .transcript > frontier-empty { margin-block: auto; }
 .transcript > frontier-empty[hidden] { display: none; }
 
@@ -42,6 +44,8 @@ frontier-badge[data-state="running"]::before { animation: chat-pulse var(--chat-
 .composer textarea { border: none; background: transparent; box-shadow: none; outline: none; resize: none; padding: 0; min-block-size: calc(var(--frontier-line-height-body) * 2em); max-block-size: 40vh; inline-size: 100%; }
 .chips:empty { display: none; }
 .composer .status { color: var(--frontier-color-text-muted); font-size: var(--frontier-font-size-small); display: inline-flex; gap: var(--frontier-space-2); align-items: center; min-inline-size: 0; }
+.composer .status .starting { display: inline-flex; gap: var(--frontier-space-2); align-items: center; white-space: nowrap; }
+.composer .status progress { inline-size: var(--frontier-space-12); }
 .composer select { inline-size: auto; max-inline-size: 14rem; }
 /* A chat keeps a reading column unless the person chose the full width. */
 .main[data-width="fill"] :is(.transcript, .composer, .below-composer) { max-inline-size: none; }

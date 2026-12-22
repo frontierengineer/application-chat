@@ -23,6 +23,7 @@ import {
   keptUsage,
   latestUsage,
   newId,
+  promptText,
   startsAfresh,
   titleFrom,
   type UnsentPrompt,
@@ -174,23 +175,58 @@ async function createFailed<F extends Failure | Unavailable>(context: MethodCall
   return failed;
 }
 
-async function startSession(context: MethodCallContext, chat: ChatRecord, revision: string): Promise<Answer<{ chat: ChatRecord; session: Session }>> {
-  const created = await context.sessions.create(sessionOptions(chat));
-  if (!created.ok) return createFailed(context, created);
-  const next: ChatRecord = {
-    ...withWorkspace(chat, created.value),
-    sessionId: created.value.id,
-    releasedAt: null,
-    agentSessionId: agentSessionOf(created.value, chat.agentSessionId),
+// The starts this process drives, each a chat and when its start began: a record that says its chat is starting while
+// none here does was left by a Host that stopped.
+const driving = new Set<string>();
+
+function startKey(chatId: string, since: number): string {
+  return `${chatId} ${since}`;
+}
+
+// How long an agent may take to connect before its chat says that it has not yet.
+const LATE_MS = 30_000;
+
+// Creates a chat's session, keeping on the record, for every view, each step it takes and that it is late once it is;
+// neither is written once it answers. An earlier Frontier says no step.
+async function createSession(context: MethodCallContext, chat: ChatRecord, since: number): Promise<Result<Session>> {
+  let answered = false;
+  let written = Promise.resolve();
+  const keep = (known: { step: string } | { late: true }): void => {
+    if (answered) return;
+    written = written
+      .then(async () => {
+        const kept = await update(context, chat.id, (current) => (current.starting?.since === since ? { ...current, starting: { ...current.starting, ...known } } : current));
+        if (!kept.ok) void context.logger.warn('How far a chat has started was not kept on it', { chatId: chat.id, reason: kept.message });
+      })
+      .catch((thrown: unknown) => void context.logger.warn('How far a chat has started was not kept on it', { chatId: chat.id, reason: String(thrown) }));
   };
-  const saved = await save(context, next, revision);
-  if (saved.ok) return { chat: next, session: created.value };
-  await context.sessions.release(created.value.id);
-  if (saved.unavailable || !saved.retriable) return saved;
-  const again = await loadChat(context, chat.id);
-  if ('ok' in again) return again;
-  const live = await sessionOf(context, again.chat);
-  if (live && live.ok) return { chat: again.chat, session: live.value };
+  const timer = setTimeout(() => keep({ late: true }), LATE_MS);
+  const created = await context.sessions.create(sessionOptions(chat), (step) => keep({ step }));
+  answered = true;
+  clearTimeout(timer);
+  await written;
+  return created;
+}
+
+// Starts the chat's session and keeps it on the record. A chat released, or started again, meanwhile keeps what it has,
+// and the session made here is released.
+async function startSession(context: MethodCallContext, chat: ChatRecord, since: number): Promise<Answer<{ chat: ChatRecord; session: Session }>> {
+  const created = await createSession(context, chat, since);
+  if (!created.ok) return createFailed(context, created);
+  const session = created.value;
+  const saved = await update(context, chat.id, (current) => (current.starting?.since !== since ? current : {
+    ...withWorkspace(current, session),
+    sessionId: session.id,
+    releasedAt: null,
+    agentSessionId: agentSessionOf(session, current.agentSessionId),
+    starting: { since, prompt: current.starting.prompt },
+    startFailure: null,
+  }));
+  if (saved.ok && saved.value.sessionId === session.id) return { chat: saved.value, session };
+  await context.sessions.release(session.id);
+  if (!saved.ok) return saved;
+  const live = await sessionOf(context, saved.value);
+  if (live && live.ok) return { chat: saved.value, session: live.value };
   return failure(t(context, 'error.busy_chat'), true);
 }
 
@@ -397,9 +433,10 @@ async function send(context: MethodCallContext, chat: ChatRecord, session: Sessi
   return { sessionId: session.id, turnId, queued };
 }
 
-// A start that has run for ten minutes is taken as lost, as when the Host restarted under it, and may be made again.
+// A start nothing here drives was lost as its Host stopped, and one that has run for ten minutes is taken as lost: either
+// may be made again.
 function stillStarting(chat: ChatRecord): boolean {
-  return Boolean(chat.starting) && Date.now() - (chat.starting?.since ?? 0) < 600_000;
+  return Boolean(chat.starting) && driving.has(startKey(chat.id, chat.starting?.since ?? 0)) && Date.now() - (chat.starting?.since ?? 0) < 600_000;
 }
 
 function wantsWait(input: Record<string, unknown>): boolean {
@@ -445,6 +482,7 @@ export async function createChat(context: MethodCallContext, input: Record<strin
   const project = await projectOf(context, workerId, projectId, workspaceId, workName);
   if (project !== null && 'ok' in project) return project;
 
+  const since = Date.now();
   const chat: ChatRecord = {
     id: chatId ?? newId(),
     title: title ?? titleFrom(prompt, t(context, 'chat.untitled', { runtime: runtime.value.title })),
@@ -456,16 +494,18 @@ export async function createChat(context: MethodCallContext, input: Record<strin
     ...(permissionMode !== undefined ? { permissionMode } : {}),
     sessionId: null,
     agentSessionId: null,
-    createdAt: Date.now(),
+    createdAt: since,
     lastPromptAt: null,
     releasedAt: null,
-    starting: { since: Date.now(), prompt: prompt ?? null },
+    starting: { since, prompt: prompt ?? null },
     startFailure: null,
     unsent: null,
   };
+  driving.add(startKey(chat.id, since));
   const saved = await save(context, chat, null);
+  if (!saved.ok) driving.delete(startKey(chat.id, since));
   if (!saved.ok) return chatId !== undefined && !saved.unavailable && saved.retriable ? bad(context, 'chatId', 'error.chat_exists') : saved;
-  const started = firstStart(context, chat, prompt, attachments ?? []);
+  const started = firstStart(context, chat, since, prompt, attachments ?? []).finally(() => driving.delete(startKey(chat.id, since)));
   if (!wantsWait(input)) {
     void started;
     return { chatId: chat.id, sessionId: null, turn: null };
@@ -524,40 +564,33 @@ async function projectOf(
 async function firstStart(
   context: MethodCallContext,
   chat: ChatRecord,
+  since: number,
   words: ChatPrompt | undefined,
   attachments: readonly Attachment[],
 ): Promise<Answer<{ sessionId: string; turn: { turnId: string; queued: boolean } | null; unsent: UnsentPrompt | null }>> {
-  const options = sessionOptions(chat);
-  const created = await context.sessions.create(options);
-  if (!created.ok) return startFailed(context, chat.id, await createFailed(context, created));
-  const session = created.value;
-  const recorded = await update(context, chat.id, (current) => ({
-    ...withWorkspace(current, session),
-    sessionId: session.id,
-    agentSessionId: agentSessionOf(session, current.agentSessionId),
-    starting: words === undefined && attachments.length === 0 ? null : current.starting,
-    startFailure: null,
-  }));
-  if (!recorded.ok) {
-    await context.sessions.release(session.id);
-    return startFailed(context, chat.id, recorded);
+  const started = await startSession(context, chat, since);
+  if ('ok' in started) return startFailed(context, chat.id, since, started);
+  const { session } = started;
+  if (words === undefined && attachments.length === 0) {
+    const ended = await update(context, chat.id, (current) => ({ ...current, starting: null }));
+    if (!ended.ok) return startFailed(context, chat.id, since, ended);
+    return { sessionId: session.id, turn: null, unsent: null };
   }
-  if (words === undefined && attachments.length === 0) return { sessionId: session.id, turn: null, unsent: null };
   const text = words === undefined || typeof words === 'string' ? words ?? '' : null;
   const built = text === null ? { ok: true as const, prompt: words as ChatPrompt } : buildPrompt(text, attachments, session.promptCapabilities());
   if (!built.ok) {
     const unsent: UnsentPrompt = { prompt: text ?? '', refused: built.refused, kinds: built.kinds };
     const kept = await update(context, chat.id, (current) => ({ ...current, starting: null, unsent }));
-    if (!kept.ok) return startFailed(context, chat.id, kept);
+    if (!kept.ok) return startFailed(context, chat.id, since, kept);
     return { sessionId: session.id, turn: null, unsent };
   }
-  const sent = await send(context, recorded.value, session, built.prompt, false);
-  if ('ok' in sent) return startFailed(context, chat.id, sent);
+  const sent = await send(context, started.chat, session, built.prompt, false);
+  if ('ok' in sent) return startFailed(context, chat.id, since, sent);
   return { sessionId: session.id, turn: { turnId: sent.turnId as string, queued: sent.queued }, unsent: null };
 }
 
-async function startFailed<F extends Failure | Unavailable>(context: MethodCallContext, chatId: string, failed: F): Promise<F> {
-  const kept = await update(context, chatId, (current) => ({ ...current, starting: null, startFailure: failed.message }));
+async function startFailed<F extends Failure | Unavailable>(context: MethodCallContext, chatId: string, since: number, failed: F): Promise<F> {
+  const kept = await update(context, chatId, (current) => (current.starting?.since === since ? { ...current, starting: null, startFailure: failed.message } : current));
   if (!kept.ok) void context.logger.warn('A chat did not start, and that could not be kept on it', { chatId, reason: failed.message, keeping: kept.message });
   return failed;
 }
@@ -583,13 +616,17 @@ export async function promptChat(context: MethodCallContext, input: Record<strin
 // Starts a released chat again on a fresh session that continues its conversation, then sends the prompt, if any;
 // the record says it is starting meanwhile, and keeps why when it does not.
 async function restart(context: MethodCallContext, chatId: string, prompt: ChatPrompt | null, spoken: boolean): Promise<Answer<PromptChatOutput>> {
-  const marked = await update(context, chatId, (current) => ({ ...current, starting: { since: Date.now(), prompt }, startFailure: null }));
+  const since = Date.now();
+  driving.add(startKey(chatId, since));
+  return restartAt(context, chatId, since, prompt, spoken).finally(() => driving.delete(startKey(chatId, since)));
+}
+
+async function restartAt(context: MethodCallContext, chatId: string, since: number, prompt: ChatPrompt | null, spoken: boolean): Promise<Answer<PromptChatOutput>> {
+  const marked = await update(context, chatId, (current) => ({ ...current, starting: { since, prompt }, startFailure: null }));
   if (!marked.ok) return marked;
-  const loaded = await loadChat(context, chatId);
-  if ('ok' in loaded) return startFailed(context, chatId, loaded);
-  const live = await sessionOf(context, loaded.chat);
-  const started = live && live.ok ? { chat: loaded.chat, session: live.value } : await startSession(context, loaded.chat, loaded.revision);
-  if ('ok' in started) return startFailed(context, chatId, started);
+  const live = await sessionOf(context, marked.value);
+  const started = live && live.ok ? { chat: marked.value, session: live.value } : await startSession(context, marked.value, since);
+  if ('ok' in started) return startFailed(context, chatId, since, started);
   followTurns(context, chatId, started.session);
   if (prompt === null) {
     const done = await update(context, chatId, (current) => ({ ...current, starting: null }));
@@ -597,8 +634,33 @@ async function restart(context: MethodCallContext, chatId: string, prompt: ChatP
     return { sessionId: started.session.id, turnId: null, queued: false };
   }
   const sent = await send(context, started.chat, started.session, prompt, spoken);
-  if ('ok' in sent) return startFailed(context, chatId, sent);
+  if ('ok' in sent) return startFailed(context, chatId, since, sent);
   return sent;
+}
+
+// Ends a start whose Host stopped under it, which would otherwise say it is starting for ever; one this process drives is
+// left to run. A chat whose session is there, and was sent the prompt if there was one, runs. Any other did not start:
+// its words go back to be sent again, as nothing says whether an agent had them.
+export async function settleStart(context: MethodCallContext, input: Record<string, unknown>): Promise<Answer<{ starting: boolean }>> {
+  const loaded = await loadChat(context, input.chatId);
+  if ('ok' in loaded) return loaded;
+  const { chat } = loaded;
+  const start = chat.starting ?? null;
+  if (start === null) return { starting: false };
+  if (driving.has(startKey(chat.id, start.since))) return { starting: true };
+  const live = await sessionOf(context, chat);
+  if (live && !live.ok) return live;
+  const session = live?.value ?? null;
+  const runs = session !== null && (start.prompt === null || session.lastPromptAt() !== null || session.currentTurn() !== null);
+  const words = start.prompt === null ? '' : promptText(start.prompt).trim();
+  const settled = await update(context, chat.id, (current) => {
+    if (current.starting?.since !== start.since) return current;
+    if (runs) return { ...current, starting: null };
+    return { ...current, starting: null, startFailure: t(context, 'error.start_lost'), ...(words === '' ? {} : { unsent: { prompt: words, refused: [], kinds: [] } }) };
+  });
+  if (!settled.ok) return settled;
+  if (session !== null) followTurns(context, chat.id, session);
+  return { starting: Boolean(settled.value.starting) };
 }
 
 export async function resumeChat(context: MethodCallContext, input: Record<string, unknown>): Promise<Answer<{ sessionId: string | null }>> {

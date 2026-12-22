@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { type TestContext, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import type { Failure, MethodCallContext } from '../../application';
@@ -239,6 +239,100 @@ test('a chat that does not start in the background keeps why, and prompt-chat wi
   const chat = installation.store.peek(at) as ChatRecord;
   assert.equal(chat.startFailure, null);
   assert.deepEqual(installation.sessionMap.get(chat.sessionId as string)?.prompts, ['Hello again']);
+});
+
+// A start held at its session's opening until the test lets it go, and a clock the test moves on.
+const turnsOfTheLoop = async (): Promise<void> => { for (let turn = 0; turn < 20; turn += 1) await new Promise((resolve) => setImmediate(resolve)); };
+function held(t: TestContext, installation: FakeInstallation) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let open: () => void = () => undefined;
+  installation.createHold = new Promise((resolve) => { open = resolve; });
+  return {
+    pass: async (milliseconds: number) => { t.mock.timers.tick(milliseconds); await turnsOfTheLoop(); },
+    open: async () => { open(); await turnsOfTheLoop(); },
+  };
+}
+
+test('a chat that starts keeps the last step its session took, and after 30 seconds that its agent has not connected yet, cancelling nothing; both go as the agent opens', async (t) => {
+  const { installation, call } = setup();
+  const start = held(t, installation);
+  installation.createSteps = ['Making the worktree carve-lantern', 'Launching Claude Code'];
+  const { chatId } = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', prompt: 'Tidy the README', wait: false }));
+  const record = () => installation.store.peek(`chats/${chatId}`) as ChatRecord;
+  await turnsOfTheLoop();
+  assert.deepEqual([record().starting?.step, record().starting?.late, record().starting?.prompt], ['Launching Claude Code', undefined, 'Tidy the README']);
+  await start.pass(29_999);
+  assert.equal(record().starting?.late, undefined);
+  await start.pass(1);
+  assert.deepEqual([record().starting?.step, record().starting?.late], ['Launching Claude Code', true]);
+  assert.deepEqual([installation.released, installation.createOptions.length], [[], 1], 'nothing is cancelled or started again');
+  await start.open();
+  assert.deepEqual([record().starting, record().startFailure, record().sessionId], [null, null, 'session-1']);
+  assert.deepEqual(installation.sessionMap.get('session-1')?.prompts, ['Tidy the README']);
+  await start.pass(60_000);
+  assert.equal(record().starting, null, 'a start that ended is never late');
+});
+
+test('a released chat that starts again keeps its steps and its lateness too, and runs on the session it started', async (t) => {
+  const { installation, call } = setup();
+  const { chatId } = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', prompt: 'Hello' }));
+  value(await call('release-chat', { chatId }));
+  const start = held(t, installation);
+  installation.createSteps = ['Launching Claude Code'];
+  value(await call('resume-chat', { chatId, wait: false }));
+  const record = () => installation.store.peek(`chats/${chatId}`) as ChatRecord;
+  await turnsOfTheLoop();
+  await start.pass(30_000);
+  assert.deepEqual([record().starting?.step, record().starting?.late], ['Launching Claude Code', true]);
+  await start.open();
+  assert.deepEqual([record().starting, record().sessionId, record().releasedAt], [null, 'session-2', null]);
+  assert.deepEqual(installation.released, ['session-1'], 'the session it started is kept');
+});
+
+test('a chat released while its agent starts stays released: the session made for it is released as it opens, and nothing is sent', async (t) => {
+  const { installation, call } = setup();
+  const start = held(t, installation);
+  const { chatId } = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', prompt: 'Hello', wait: false }));
+  await turnsOfTheLoop();
+  value(await call('release-chat', { chatId }));
+  await start.open();
+  const chat = installation.store.peek(`chats/${chatId}`) as ChatRecord;
+  assert.deepEqual([chat.sessionId, chat.starting, chat.startFailure], [null, null, null]);
+  assert.deepEqual([installation.released, installation.releasedSessions.get('session-1')?.prompts], [['session-1'], []]);
+});
+
+const startingRecord = (more: Partial<ChatRecord>): ChatRecord => ({
+  id: 'lost', title: 'Lost', runtimeId: 'claude', workerId: 'w1', project: null, model: null, agentDefinitionId: null, sessionId: null, agentSessionId: null,
+  createdAt: 1, lastPromptAt: null, releasedAt: null, starting: { since: 1, prompt: null }, startFailure: null, unsent: null, ...more,
+});
+
+test('settle-start leaves a start that runs, and ends one whose Host stopped under it: failed, its prompt kept to send again, or running where its session is and was sent it', async (t) => {
+  const { installation, call } = setup();
+  const start = held(t, installation);
+  const { chatId } = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', prompt: 'Hello', wait: false }));
+  await turnsOfTheLoop();
+  assert.deepEqual(await call('settle-start', { chatId }), { starting: true });
+  assert.notEqual((installation.store.peek(`chats/${chatId}`) as ChatRecord).starting, null);
+  await start.open();
+  assert.deepEqual(await call('settle-start', { chatId }), { starting: false });
+
+  installation.store.seed('chats/lost', startingRecord({ starting: { since: 1, prompt: 'Tidy the README', step: 'Launching Claude Code', late: true } }));
+  assert.deepEqual(await call('settle-start', { chatId: 'lost' }), { starting: false });
+  const lost = installation.store.peek('chats/lost') as ChatRecord;
+  assert.deepEqual([lost.starting, lost.startFailure, lost.unsent], [null, 'Frontier stopped while the agent was starting.', { prompt: 'Tidy the README', refused: [], kinds: [] }]);
+  installation.createHold = null;
+  value(await call('resume-chat', { chatId: 'lost' }));
+  assert.equal((installation.store.peek('chats/lost') as ChatRecord).startFailure, null, 'it starts again at once');
+
+  installation.store.seed('chats/lost', startingRecord({ sessionId: 'session-1' }));
+  assert.deepEqual(await call('settle-start', { chatId: 'lost' }), { starting: false });
+  const live = installation.store.peek('chats/lost') as ChatRecord;
+  assert.deepEqual([live.starting, live.startFailure, live.sessionId], [null, null, 'session-1']);
+
+  installation.sessionMap.get('session-1')!.promptedAt = 5;
+  installation.store.seed('chats/lost', startingRecord({ sessionId: 'session-1', starting: { since: 1, prompt: 'Hello' } }));
+  await call('settle-start', { chatId: 'lost' });
+  assert.deepEqual([(installation.store.peek('chats/lost') as ChatRecord).startFailure, (installation.store.peek('chats/lost') as ChatRecord).unsent], [null, null], 'its prompt was sent');
 });
 
 test('a turn that ends raises no notification, the chat on screen or not', async () => {

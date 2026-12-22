@@ -220,7 +220,8 @@ export class FakeSession {
   branch(): string | null { return this.place.branch; }
   model(): SessionModel | null { return this.modelState; }
   agentSessionId(): string | null { return this.agentId; }
-  lastPromptAt(): number | null { return null; }
+  promptedAt: number | null = null;
+  lastPromptAt(): number | null { return this.promptedAt; }
   currentTurn() { return this.turn ?? (this.queued ? { turnId: this.queued.turnId, startedAt: null } : null); }
   isActive(): boolean { return this.active; }
   inactiveReason(): string | null { return this.active ? null : this.reason; }
@@ -451,6 +452,11 @@ function permissionModesOf(runtime: FakeRuntime | undefined): PermissionMode[] {
 export class FakeInstallation {
   // How long sessions.create takes, as launching a real agent does.
   createDelay = 0;
+  // The steps it says as it goes, and what it then waits on with its session listed, inactive while its agent opens.
+  createSteps: string[] = [];
+  createHold: Promise<void> | null = null;
+  // Why a new session's agent did not open, its session kept inactive; null where it opens.
+  createInactive: string | null = null;
   // How long after a session is created its agent reports the modes it offers.
   reportDelay = 0;
   agentModes: SessionMode[] = [{ id: 'default', name: 'Default', description: null }, { id: 'plan', name: 'Plan', description: 'Plans before it acts' }];
@@ -563,8 +569,9 @@ export class FakeInstallation {
         },
       },
       sessions: {
-        async create(options: SessionCreateOptions) {
+        async create(options: SessionCreateOptions, onProgress: (step: string) => void = () => undefined) {
           installation.createOptions.push(options);
+          for (const step of installation.createSteps) onProgress(step);
           if (installation.createDelay > 0) await new Promise((resolve) => setTimeout(resolve, installation.createDelay));
           if (installation.createFailure) return installation.createFailure;
           const runtime = installation.runtimes.find((entry) => entry.id === options.runtimeId);
@@ -599,6 +606,14 @@ export class FakeInstallation {
           joined?.sessionIds.push(session.id);
           if (session.agentId !== null && !installation.conversations.has(session.agentId)) installation.conversations.set(session.agentId, place);
           installation.changed('session', session.id, 'added');
+          if (installation.createHold !== null) {
+            session.active = false;
+            session.reason = 'its Agent is opening';
+            await installation.createHold;
+          }
+          session.active = installation.createInactive === null;
+          session.reason = installation.createInactive;
+          installation.changed('session', session.id);
           setTimeout(() => { if (installation.agentModes.length > 0) session.report(installation.agentModes, installation.agentModes[0]!.id); }, installation.reportDelay);
           return ok(session);
         },

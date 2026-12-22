@@ -616,13 +616,73 @@ test('a chat whose agent takes long to start shows at once as starting, with its
   await page.evaluate('window.installation.createDelay = 3000');
   await page.getByLabel('Prompt', { exact: true }).fill('Review the open pull request');
   await page.getByLabel('Prompt', { exact: true }).press('Enter');
-  await page.getByText('Starting the agent.').waitFor({ timeout: 1000 });
+  await page.locator('.composer .status').getByText('Starting…').waitFor({ timeout: 1000 });
   assert.equal(await page.locator('form[aria-label="Send a prompt"] button[type="submit"]').isDisabled(), true, 'nothing more is sent while the agent starts');
   assert.equal(await page.locator('.list-pane frontier-list frontier-badge').first().textContent(), 'Starting');
   assert.deepEqual(await page.locator('[data-part="user"]').allTextContents(), ['Review the open pull request'], 'the prompt shows while the agent starts');
   await shot(page, 'deck-starting');
   await eventually(async () => (await page.locator('.list-pane frontier-list frontier-badge').first().textContent()) === 'Running', 'the agent to start and run the prompt', 150);
   assert.equal(await page.locator('[data-part="user"]').count(), 1);
+  await page.close();
+});
+
+const listedOf = (page: Page) => page.locator('.list-pane [role="option"]').allTextContents();
+
+test("while a chat's agent starts it shows a throbber and Starting…, never that the agent is not running, though its session is listed inactive; one not connected after 30 seconds says so with its last step, after a reload too, until the agent opens", {}, async () => {
+  const page = await open('deck');
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  await page.evaluate("window.installation.createSteps = ['Launching Claude Code on w1']; window.installation.createHold = new Promise((resolve) => { window.openAgent = resolve; }); undefined");
+  await page.getByLabel('Prompt', { exact: true }).fill('Review the open pull request');
+  await page.getByLabel('Prompt', { exact: true }).press('Enter');
+  const status = page.locator('.composer .status');
+  await status.getByText('Starting…').waitFor({ timeout: 1000 });
+  await status.getByRole('progressbar', { name: 'The agent is starting' }).waitFor();
+  await eventually(async () => await page.evaluate<boolean>("window.installation.sessionMap.size === 1"), 'the session to be listed');
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const quiet = async (when: string) => {
+    assert.equal(await page.getByText('The agent is not running').count(), 0, when);
+    assert.equal(await page.getByText('Prompts wait until the agent runs again.').count(), 0, when);
+    assert.equal(await page.getByText('The agent is working.').isVisible(), false, when);
+    assert.equal((await listedOf(page)).length, 1, `${when}: its session is not listed a second time`);
+  };
+  await quiet('as its session opens');
+  assert.equal(await page.getByText('The agent has not connected yet').count(), 0);
+  await shot(page, 'deck-starting-throbber');
+  await page.evaluate("(() => { const [key] = [...window.installation.store.entries.keys()].filter((entry) => entry.startsWith('chats/')); const chat = window.installation.store.peek(key); window.installation.store.seed(key, { ...chat, starting: { ...chat.starting, late: true } }); })()");
+  const notice = page.locator('.notices > [role]');
+  await notice.getByText('The agent has not connected yet').waitFor();
+  assert.match(await notice.textContent() ?? '', /Its last step: Launching Claude Code on Laptop\. Nothing was cancelled/);
+  await quiet('as it is late');
+  await shot(page, 'deck-starting-late');
+  await page.evaluate("document.body.replaceChildren(); window.deck.instances.length = 0; window.mountView('phone')");
+  await page.locator('.notices > [role]').getByText('The agent has not connected yet').waitFor();
+  await page.locator('.composer .status').getByText('Starting…').waitFor();
+  await page.evaluate('window.openAgent()');
+  await eventually(async () => await page.locator('.notices > [role]').count() === 0 && await page.getByText('Starting…').count() === 0, 'the message to go as the agent opens');
+  assert.deepEqual(await promptsSent(page, 'session-1'), [['Review the open pull request']]);
+  await page.close();
+});
+
+test("an agent that did not open says why in the runtime's words as its start ends", {}, async () => {
+  const page = await open('deck');
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  await page.evaluate("window.installation.createInactive = 'Not signed in. Run `claude login`.'");
+  await page.getByLabel('Prompt', { exact: true }).fill('Review the open pull request');
+  await page.getByLabel('Prompt', { exact: true }).press('Enter');
+  await page.locator('.notices > [role]').getByText('Not signed in. Run `claude login`.').waitFor({ timeout: 2000 });
+  assert.equal(await page.locator('.composer .status progress').count(), 0);
+  await page.close();
+});
+
+test('a chat left starting by a Host that stopped is settled as a view opens on it: it says so, offers to start again, and its prompt is back in the composer', {}, async () => {
+  const page = await open('deck', undefined, `window.installation.store.seed('chats/lost', { id: 'lost', title: 'Tidy up', runtimeId: window.installation.runtimes[0].id, workerId: 'w1', project: null, model: null, agentDefinitionId: null, sessionId: null, agentSessionId: null, createdAt: Date.now() - 5000, lastPromptAt: null, releasedAt: null, starting: { since: Date.now() - 5000, prompt: 'Tidy the README' }, startFailure: null, unsent: null })`, false);
+  await page.locator('.list-pane [role="option"]').first().click();
+  const notice = page.locator('.notices > [role]');
+  await notice.getByText('Frontier stopped while the agent was starting.').waitFor();
+  assert.equal(await page.locator('.composer textarea').inputValue(), 'Tidy the README');
+  assert.equal(await page.locator('.below-composer .problem').textContent(), '');
+  await notice.getByRole('button', { name: 'Try again' }).click();
+  await eventually(async () => (await page.locator('.list-pane frontier-list frontier-badge').first().textContent()) === 'Ready', 'the agent to start again');
   await page.close();
 });
 
@@ -746,6 +806,13 @@ const listed = (page: Page) => page.locator('.list-pane frontier-list').evaluate
   return groups.length > 0 ? groups.map((group) => [document.getElementById(group.getAttribute('aria-labelledby') ?? '')?.textContent ?? '', ...names(group)]) : [['', ...names(list)]];
 });
 const listBy = (page: Page) => page.getByRole('combobox', { name: 'List by', exact: true });
+// An assertion about what is drawn after a choice, which the view draws a moment later.
+const holds = async (check: () => Promise<void>) => {
+  for (const end = Date.now() + 10_000; ;) {
+    try { return await check(); } catch (error) { if (Date.now() > end) throw error; }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+};
 // What the list says under a name.
 const detailOf = (page: Page, title: string) => page.locator('.list-pane [role="option"]', { has: page.locator('[data-part="title"]', { hasText: title }) }).locator('[data-part="detail"]').textContent();
 
@@ -755,34 +822,34 @@ test('Chats lists its chats and the sessions no chat runs in a group per project
   await page.locator('.list-pane [role="option"]').first().waitFor();
   assert.equal(await page.getByRole('listbox', { name: 'Chats', exact: true }).count(), 1, 'the list is the Design System\'s, named Chats');
   assert.equal(await listBy(page).inputValue(), 'project');
-  assert.deepEqual(await listed(page), [
+  await holds(async () => assert.deepEqual(await listed(page), [
     ['Frontier app', 'Fix the login race', 'Review the release'],
     ['tools', 'Speed up the build'],
     ['No project', 'Claude Code session', 'Tidy the docs', 'An old question'],
-  ], 'a group per project headed by its name as it is now, or as it was where Frontier no longer knows it, each most recently active first, a session no chat runs among them');
-  assert.match((await detailOf(page, 'Fix the login race')) ?? '', /^Claude Code · fix-login · 1 hr\. ago$/, 'a chat says its branch, not the project its group names');
-  assert.match((await detailOf(page, 'Claude Code session')) ?? '', /^Laptop · /, 'a session no chat runs says its worker');
+  ], 'a group per project headed by its name as it is now, or as it was where Frontier no longer knows it, each most recently active first, a session no chat runs among them'));
+  await holds(async () => assert.match((await detailOf(page, 'Fix the login race')) ?? '', /^Claude Code · fix-login · 1 hr\. ago$/, 'a chat says its branch, not the project its group names'));
+  await holds(async () => assert.match((await detailOf(page, 'Claude Code session')) ?? '', /^Laptop · /, 'a session no chat runs says its worker'));
   await said(page, 'the list by project');
   await shot(page, 'deck-list-by-project');
 
   const order = listBy(page);
   await order.selectOption('active');
-  assert.deepEqual(await listed(page), [['', 'Claude Code session', 'Fix the login race', 'Speed up the build', 'Tidy the docs', 'Review the release', 'An old question']], 'most recently active first, in no group');
-  assert.match((await detailOf(page, 'Fix the login race')) ?? '', /^Claude Code · Frontier app · fix-login · /, 'in no group a chat names its project');
+  await holds(async () => assert.deepEqual(await listed(page), [['', 'Claude Code session', 'Fix the login race', 'Speed up the build', 'Tidy the docs', 'Review the release', 'An old question']], 'most recently active first, in no group'));
+  await holds(async () => assert.match((await detailOf(page, 'Fix the login race')) ?? '', /^Claude Code · Frontier app · fix-login · /, 'in no group a chat names its project'));
   await order.selectOption('created');
-  assert.deepEqual(await listed(page), [['', 'Claude Code session', 'Review the release', 'Speed up the build', 'Tidy the docs', 'Fix the login race', 'An old question']], 'most recently created first');
-  assert.match((await detailOf(page, 'Review the release')) ?? '', /· 1 hr\. ago$/, 'listed by when created, a chat says when it was created');
+  await holds(async () => assert.deepEqual(await listed(page), [['', 'Claude Code session', 'Review the release', 'Speed up the build', 'Tidy the docs', 'Fix the login race', 'An old question']], 'most recently created first'));
+  await holds(async () => assert.match((await detailOf(page, 'Review the release')) ?? '', /· 1 hr\. ago$/, 'listed by when created, a chat says when it was created'));
   await order.selectOption('title');
-  assert.deepEqual(await listed(page), [['', 'An old question', 'Claude Code session', 'Fix the login race', 'Review the release', 'Speed up the build', 'Tidy the docs']], 'by name, A to Z');
+  await holds(async () => assert.deepEqual(await listed(page), [['', 'An old question', 'Claude Code session', 'Fix the login race', 'Review the release', 'Speed up the build', 'Tidy the docs']], 'by name, A to Z'));
   await order.selectOption('runtime');
-  assert.deepEqual(await listed(page), [['Claude Code', 'Claude Code session', 'Fix the login race', 'Speed up the build', 'An old question'], ['OpenCode', 'Tidy the docs', 'Review the release']]);
-  assert.match((await detailOf(page, 'Fix the login race')) ?? '', /^Laptop · Frontier app · fix-login · /, 'in a runtime\'s group a chat names its worker instead');
+  await holds(async () => assert.deepEqual(await listed(page), [['Claude Code', 'Claude Code session', 'Fix the login race', 'Speed up the build', 'An old question'], ['OpenCode', 'Tidy the docs', 'Review the release']]));
+  await holds(async () => assert.match((await detailOf(page, 'Fix the login race')) ?? '', /^Laptop · Frontier app · fix-login · /, 'in a runtime\'s group a chat names its worker instead'));
   await order.selectOption('worker');
-  assert.deepEqual(await listed(page), [['Build server', 'Speed up the build'], ['Laptop', 'Claude Code session', 'Fix the login race', 'Tidy the docs', 'Review the release', 'An old question']]);
+  await holds(async () => assert.deepEqual(await listed(page), [['Build server', 'Speed up the build'], ['Laptop', 'Claude Code session', 'Fix the login race', 'Tidy the docs', 'Review the release', 'An old question']]));
   await said(page, 'the list by worker');
   assert.equal(await page.evaluate("window.surfacePreferences.get('listOrder')"), 'worker', 'the Surface keeps the choice');
   await page.getByLabel('Find a chat', { exact: true }).fill('build server');
-  assert.deepEqual(await listed(page), [['Build server', 'Speed up the build']], 'a chat is found by its worker too');
+  await holds(async () => assert.deepEqual(await listed(page), [['Build server', 'Speed up the build']], 'a chat is found by its worker too'));
   await page.locator('.list-pane [role="option"]', { hasText: 'Speed up the build' }).press('Enter');
   await page.locator('.conversation-header h2', { hasText: 'Speed up the build' }).waitFor();
   await eventually(async () => (await page.locator('.list-pane [role="option"][aria-selected="true"] [data-part="title"]').textContent().catch(() => null)) === 'Speed up the build', 'Enter to open the chat in focus, and the list to mark it');

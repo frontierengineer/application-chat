@@ -166,9 +166,20 @@ waits a minute or more; releasing the chat withdraws it too. One answered
 within the minute raises none. Chat follows each chat's session for
 this from the chat's first prompt, and again when the chat is resumed, so a
 request held since before the Host restarted counts from when it was asked. A
-turn that ends raises no notification. A chat starts its agent in the
-background, so a slow launch shows as Starting, and one that does not start
-says why.
+turn that ends raises no notification.
+
+A chat starts its agent in the background, and its record says so, so every
+view, on any surface or after a reload, shows it as Starting, with a throbber
+in the composer's bar and nothing about an agent that is not running. The
+record keeps the last step Frontier said the start took. An agent that has not
+connected after 30 seconds is said not to have yet, with that step; nothing is
+cancelled, and the message goes as the agent opens. One that does not start
+says why at once, in the runtime's or Frontier's words. The Host bundle makes
+the start, not the view that asked for it, so closing that view does not stop
+it. Frontier stopping does: each view asks after a chat that is starting as it
+opens and every 15 seconds, and a start nothing drives any more ends as one
+that did not start, to try again, its prompt back in the composer. A session
+Frontier had made by then stays among the other sessions.
 
 The **Approvals** badge, which a person may pin to the workstation's badge
 dock, counts the chats whose agent waits for approval, in warning tone, and
@@ -254,6 +265,7 @@ Agents and other Applications call them too.
 | `create-chat` | Starts a chat on a runtime and worker, in a new worktree of a project, a workspace of one shared, or a folder of its own, in a permission mode the runtime offers, optionally on an id the caller chose, and sends its first prompt. |
 | `prompt-chat` | Sends a prompt, resuming a released chat first; `spoken` says the person said it in real time. |
 | `resume-chat` | Starts a released chat again on a fresh session. |
+| `settle-start` | Ends a start Frontier stopped under, and leaves one that still runs; the views call it. |
 | `release-chat` | Stops a chat's agent, keeping the conversation and the files where it worked. |
 | `remove-chat` | Releases a chat and removes it from Chat. |
 | `list-chats` | Every chat, most recently prompted first. |
