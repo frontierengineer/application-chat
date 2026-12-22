@@ -16,6 +16,7 @@ import {
   type ChatProject,
   type ChatPrompt,
   type ChatRecord,
+  type ListedChat,
   type CreateChatOutput,
   type PromptChatOutput,
   chatKey,
@@ -165,7 +166,7 @@ async function holderName(context: MethodCallContext, sessionId: string): Promis
 
 // A session the chat could not be given, in the chat's words where Frontier says which case it is: a session kept,
 // inactive, after its agent did not open and the worktree made for it could not be removed is one the person must
-// release and delete.
+// end and delete.
 async function createFailed<F extends Failure | Unavailable>(context: MethodCallContext, failed: F): Promise<F> {
   if (failed.unavailable) return failed;
   const detail = failed.detail ?? {};
@@ -208,8 +209,8 @@ async function createSession(context: MethodCallContext, chat: ChatRecord, since
   return created;
 }
 
-// Starts the chat's session and keeps it on the record. A chat released, or started again, meanwhile keeps what it has,
-// and the session made here is released.
+// Starts the chat's session and keeps it on the record. A chat ended, or started again, meanwhile keeps what it has,
+// and the session made here is ended.
 async function startSession(context: MethodCallContext, chat: ChatRecord, since: number): Promise<Answer<{ chat: ChatRecord; session: Session }>> {
   const created = await createSession(context, chat, since);
   if (!created.ok) return createFailed(context, created);
@@ -223,7 +224,7 @@ async function startSession(context: MethodCallContext, chat: ChatRecord, since:
     startFailure: null,
   }));
   if (saved.ok && saved.value.sessionId === session.id) return { chat: saved.value, session };
-  await context.sessions.release(session.id);
+  await context.sessions.end(session.id);
   if (!saved.ok) return saved;
   const live = await sessionOf(context, saved.value);
   if (live && live.ok) return { chat: saved.value, session: live.value };
@@ -282,7 +283,7 @@ const APPROVAL_NOTICE_MS = 60_000;
 // on raises the chat's notification, which the next one of the session raised takes the place of, by its key. One
 // handed over as Chat begins to follow the session, as after the Host restarted, counts from when it was asked. The
 // request the notification tells of settled, it is withdrawn, or another that still waits a minute or more, the one
-// asked last, takes its place; so is it when Chat stops following the session, as its chat is released and its
+// asked last, takes its place; so is it when Chat stops following the session, as its chat is ended and its
 // requests go with its agent.
 function followPermissions(context: MethodCallContext, chatId: string, session: Session): { unsubscribe(): void } {
   // Requests held less than a minute, and those held longer, in the order they reached a minute.
@@ -521,11 +522,11 @@ export async function createChat(context: MethodCallContext, input: Record<strin
 }
 
 // A caller that waited hears which files its chat's agent does not take, and nothing is left behind for it: the chat's
-// session is released and the chat forgotten.
+// session is ended and the chat forgotten.
 async function leaveUnsent(context: MethodCallContext, chat: ChatRecord, runtime: string, sessionId: string, unsent: UnsentPrompt): Promise<Failure> {
   unfollow(chat.id, sessionId);
-  const released = await context.sessions.release(sessionId);
-  if (!released.ok) void context.logger.warn('A chat whose agent does not take its files kept its session', { chatId: chat.id, sessionId, reason: released.message });
+  const ended = await context.sessions.end(sessionId);
+  if (!ended.ok) void context.logger.warn('A chat whose agent does not take its files kept its session', { chatId: chat.id, sessionId, reason: ended.message });
   await context.store.delete(chatKey(chat.id));
   const kinds = unsent.kinds.map((kind) => t(context, `composer.kind_${kind}`)).join(', ');
   return failure(t(context, 'error.files_refused', { runtime, kinds, names: unsent.refused.join(', ') }), false, 'attachments');
@@ -613,7 +614,7 @@ export async function promptChat(context: MethodCallContext, input: Record<strin
   return started;
 }
 
-// Starts a released chat again on a fresh session that continues its conversation, then sends the prompt, if any;
+// Starts an ended chat again on a fresh session that continues its conversation, then sends the prompt, if any;
 // the record says it is starting meanwhile, and keeps why when it does not.
 async function restart(context: MethodCallContext, chatId: string, prompt: ChatPrompt | null, spoken: boolean): Promise<Answer<PromptChatOutput>> {
   const since = Date.now();
@@ -684,7 +685,7 @@ export async function resumeChat(context: MethodCallContext, input: Record<strin
   return { sessionId: outcome.sessionId };
 }
 
-export async function releaseChat(context: MethodCallContext, input: Record<string, unknown>): Promise<Answer<{ released: boolean }>> {
+export async function endChat(context: MethodCallContext, input: Record<string, unknown>): Promise<Answer<{ ended: boolean }>> {
   const loaded = await loadChat(context, input.chatId);
   if ('ok' in loaded) return loaded;
   const chat = loaded.chat;
@@ -700,11 +701,11 @@ export async function releaseChat(context: MethodCallContext, input: Record<stri
     }
     if (live && !live.ok) return live;
     if (live && live.ok) {
-      const released = await context.sessions.release(chat.sessionId);
-      if (!released.ok) {
+      const ended = await context.sessions.end(chat.sessionId);
+      if (!ended.ok) {
         // The chat stays on its session, so it is followed again, and a request its agent still holds is heard of.
         followTurns(context, chat.id, live.value);
-        return released;
+        return ended;
       }
     }
   }
@@ -717,18 +718,24 @@ export async function releaseChat(context: MethodCallContext, input: Record<stri
     starting: null,
   }));
   if (!updated.ok) return updated;
-  return { released: chat.sessionId !== null };
+  return { ended: chat.sessionId !== null };
+}
+
+// The older name of end-chat, which callers written before it still call, answered in its older word.
+export async function releaseChat(context: MethodCallContext, input: Record<string, unknown>): Promise<Answer<{ released: boolean }>> {
+  const answer = await endChat(context, input);
+  return 'ok' in answer ? answer : { released: answer.ended };
 }
 
 export async function removeChat(context: MethodCallContext, input: Record<string, unknown>): Promise<Answer<{ removed: boolean }>> {
-  const released = await releaseChat(context, input);
-  if (released && 'ok' in released) return released;
+  const ended = await endChat(context, input);
+  if ('ok' in ended) return ended;
   const removed = await context.store.delete(chatKey(input.chatId as string));
   if (!removed.ok) return removed;
   return { removed: true };
 }
 
-export async function listChats(context: MethodCallContext): Promise<Answer<{ chats: ChatRecord[] }>> {
+export async function listChats(context: MethodCallContext): Promise<Answer<{ chats: ListedChat[] }>> {
   const keys = await context.store.list('chats/');
   if (!keys.ok) return keys;
   const chats: ChatRecord[] = [];
@@ -738,5 +745,5 @@ export async function listChats(context: MethodCallContext): Promise<Answer<{ ch
     if (chat.value) chats.push(chat.value);
   }
   chats.sort((a, b) => (b.lastPromptAt ?? b.createdAt) - (a.lastPromptAt ?? a.createdAt));
-  return { chats };
+  return { chats: chats.map((chat) => ({ ...chat, endedAt: chat.releasedAt })) };
 }

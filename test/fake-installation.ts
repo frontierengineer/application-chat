@@ -475,13 +475,13 @@ export class FakeInstallation {
   projects: FakeProject[] = [];
   // Where each conversation began, by the agent's own id for it, as a session resuming it works there again.
   readonly conversations = new Map<string, FakePlace>();
-  // Released sessions, which Frontier keeps, with their files, until they are deleted.
-  readonly releasedSessions = new Map<string, FakeSession>();
+  // Ended sessions, which Frontier keeps, with their files, until they are deleted.
+  readonly endedSessions = new Map<string, FakeSession>();
   readonly calls: { method: string; input: unknown }[] = [];
   readonly createOptions: SessionCreateOptions[] = [];
-  readonly released: string[] = [];
+  readonly ended: string[] = [];
   createFailure: Failure | { ok: false; unavailable: true; message: string } | null = null;
-  releaseFailure: Failure | { ok: false; unavailable: true; message: string } | null = null;
+  endFailure: Failure | { ok: false; unavailable: true; message: string } | null = null;
   clock = Date.parse('2026-11-17T12:00:00Z');
   agent: Agent = (session, turnId) => {
     session.emit({ type: 'text', id: `${turnId}-text`, delta: 'Done.', partial: false, text: 'Done.', timestamp: this.now() });
@@ -619,18 +619,18 @@ export class FakeInstallation {
         },
         async list() { return ok([...installation.sessionMap.values()]); },
         async get(id: string) {
-          const session = installation.sessionMap.get(id) ?? installation.releasedSessions.get(id);
+          const session = installation.sessionMap.get(id) ?? installation.endedSessions.get(id);
           return session ? ok(session) : notFound(`There is no session ${id}.`);
         },
-        async release(id: string) {
+        async end(id: string) {
           const session = installation.sessionMap.get(id);
           if (!session) return notFound(`There is no session ${id}.`);
-          if (installation.releaseFailure) return installation.releaseFailure;
+          if (installation.endFailure) return installation.endFailure;
           // A request its agent held goes with the agent.
           for (const request of [...session.held]) session.settle(request.requestId, 'gone');
           installation.sessionMap.delete(id);
-          installation.releasedSessions.set(id, session);
-          installation.released.push(id);
+          installation.endedSessions.set(id, session);
+          installation.ended.push(id);
           installation.changed('session', id, 'removed');
           return ok(undefined);
         },

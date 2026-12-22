@@ -620,7 +620,7 @@ export class ChatApp {
           if (answer.ok && answer.value.sessionId !== null && !this.sessions.has(answer.value.sessionId)) await this.reloadSession(answer.value.sessionId, 'added');
           return answer;
         },
-        release: async () => this.call('release-chat', { chatId: chat.id }),
+        end: async () => this.call('end-chat', { chatId: chat.id }),
         resume: async () => {
           const answer = await this.call<{ sessionId: string | null }>('resume-chat', { chatId: chat.id, wait: false });
           if (answer.ok && answer.value.sessionId !== null) await this.reloadSession(answer.value.sessionId, 'added');
@@ -664,10 +664,10 @@ export class ChatApp {
           if (sent.ok && losesRules(prompt)) this.rulesSent.delete(conversation);
           return sent;
         },
-        release: async () => {
-          const confirmed = await this.conversationHost().confirm(this.t('conversation.release_session_title'), this.t('conversation.release_session_message'), this.t('conversation.release'));
+        end: async () => {
+          const confirmed = await this.conversationHost().confirm(this.t('conversation.end_session_title'), this.t('conversation.end_session_message'), this.t('conversation.end'));
           if (!confirmed) return { ok: true, value: undefined };
-          return this.context.sessions.release(id);
+          return this.context.sessions.end(id);
         },
         resume: null,
         rename: null,
@@ -783,13 +783,13 @@ function targetOf(selection: Selection): Target | null {
   return selection.kind === 'session' ? `session:${selection.id}` : selection.id;
 }
 
-export type State = { state: 'approval' | 'running' | 'queued' | 'idle' | 'inactive' | 'released' | 'starting' | 'failed'; label: string };
+export type State = { state: 'approval' | 'running' | 'queued' | 'idle' | 'inactive' | 'ended' | 'starting' | 'failed'; label: string };
 
 // waiting is how many requests the session's agent holds as a view heard them, null to take the Host's record's count.
 export function stateOf(session: Session | null, chat: ChatRecord | null, t: (token: string) => string, waiting: number | null = null): State {
   if (chat?.starting) return { state: 'starting', label: t('state.starting') };
   if (!session && chat?.startFailure) return { state: 'failed', label: t('state.failed') };
-  if (!session) return chat?.releasedAt ? { state: 'released', label: t('state.released') } : { state: 'released', label: t('state.ended') };
+  if (!session) return { state: 'ended', label: t('state.ended') };
   if (!session.isActive()) return { state: 'inactive', label: t('state.inactive') };
   // Its turn runs too, but waiting for the person's approval is what they can act on.
   if ((waiting ?? session.pendingPermissions()) > 0) return { state: 'approval', label: t('state.approval') };
@@ -799,7 +799,7 @@ export function stateOf(session: Session | null, chat: ChatRecord | null, t: (to
   return { state: 'idle', label: t('state.idle') };
 }
 
-const tones: Record<State['state'], string> = { approval: 'warning', running: 'success', queued: 'warning', inactive: 'warning', idle: 'muted', released: 'muted', starting: 'accent', failed: 'danger' };
+const tones: Record<State['state'], string> = { approval: 'warning', running: 'success', queued: 'warning', inactive: 'warning', idle: 'muted', ended: 'muted', starting: 'accent', failed: 'danger' };
 
 export function stateBadge(state: State): HTMLElement {
   return ds('frontier-badge', { 'data-tone': tones[state.state], 'data-state': state.state }, state.label);

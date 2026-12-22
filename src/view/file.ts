@@ -20,7 +20,7 @@ async function answers(files: WorkspaceFiles): Promise<boolean> {
 }
 
 // A file of the directory a chat's session works in, its worktree or its own folder, read-only, at the line the agent
-// named: what Chat opens when a file in a transcript is pressed. A released session's files are read as well.
+// named: what Chat opens when a file in a transcript is pressed. An ended session's files are read as well.
 export class FileView {
   private readonly context: PanelContext;
   private readonly root = h('div', { class: 'file-view' });

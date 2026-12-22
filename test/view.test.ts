@@ -167,7 +167,7 @@ async function eventually(check: () => Promise<boolean>, what: string, attempts 
   assert.fail(`timed out waiting for ${what}`);
 }
 
-test('a first chat starts from one prompt, streams its turn, queues, cancels, switches mode and model, attaches, releases and resumes', {}, async () => {
+test('a first chat starts from one prompt, streams its turn, queues, cancels, switches mode and model, attaches, ends and resumes', {}, async () => {
   const page = await open('deck');
   await page.getByRole('heading', { name: 'New chat' }).waitFor();
   await eventually(async () => (await pickersOf(page)).length === 5, 'the pickers');
@@ -249,10 +249,10 @@ test('a first chat starts from one prompt, streams its turn, queues, cancels, sw
   await page.evaluate('window.finish()');
   await page.getByRole('button', { name: 'More' }).click();
   await said(page, 'the More menu open');
-  await page.getByRole('menuitem', { name: 'Release', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'End', exact: true }).click();
   await page.getByText('Its agent is stopped, and its files stay where it worked.', { exact: false }).waitFor();
-  await eventually(async () => (await chatInstanceValues(page)).sessionId === '', 'the tab to name no session once its chat\'s is released');
-  assert.equal(await page.locator('.list-pane frontier-list frontier-badge').first().textContent(), 'Released');
+  await eventually(async () => (await chatInstanceValues(page)).sessionId === '', 'the tab to name no session once its chat\'s is ended');
+  assert.equal(await page.locator('.list-pane frontier-list frontier-badge').first().textContent(), 'Ended');
   await page.getByLabel('Prompt', { exact: true }).fill('Carry on where you stopped');
   await page.getByLabel('Prompt', { exact: true }).press('Enter');
   await eventually(async () => (await page.locator('.list-pane frontier-list frontier-badge').first().textContent()) === 'Running', 'the chat to resume');
@@ -776,7 +776,7 @@ test('the compact panel shows the list or one chat at a time, with a way back', 
   await page.close();
 });
 
-// Five chats Chat already has, released: two in the project frontier, which Frontier now names Frontier app, one in a
+// Five chats Chat already has, ended: two in the project frontier, which Frontier now names Frontier app, one in a
 // project Frontier no longer knows, named as it was, one in no project and one kept before Frontier had projects.
 const fiveChats = `(async () => {
   const hour = 3600 * 1000;
@@ -1226,7 +1226,7 @@ test('a file the agent named opens, when pressed, read-only in a File tab beside
   await page.close();
 });
 
-test('a File tab says where a file cannot be shown: outside the session\'s directory, cut at its first mebibyte, or not text; a Deck with no Target says why nothing opened; and a released chat\'s files still open', {}, async () => {
+test('a File tab says where a file cannot be shown: outside the session\'s directory, cut at its first mebibyte, or not text; a Deck with no Target says why nothing opened; and an ended chat\'s files still open', {}, async () => {
   const page = await open('deck', undefined, FILES);
   await chatInCheckout(page);
   await nameFile(page, '/etc/hosts');
@@ -1256,19 +1256,19 @@ test('a File tab says where a file cannot be shown: outside the session\'s direc
 
   await page.evaluate("window.deck.mode = 'multi'");
   await page.getByRole('button', { name: 'More' }).click();
-  await page.getByRole('menuitem', { name: 'Release', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'End', exact: true }).click();
   await page.getByText('Its agent is stopped, and its files stay where it worked.', { exact: false }).waitFor();
-  await page.evaluate(`window.installation.files['/repo/test/login.test.ts'] = 'as the released session left it'`);
+  await page.evaluate(`window.installation.files['/repo/test/login.test.ts'] = 'as the ended session left it'`);
   await pressNamed(page, '/repo/test/login.test.ts');
   await eventually(async () => (await tabs(page)).find((tab) => tab.title === 'test/login.test.ts')?.front === true, 'the file\'s tab to open in front');
-  await eventually(async () => (await editorOf(page).count()) === 1 && (await editorOf(page).evaluate((editor) => (editor as HTMLElement & { value: string }).value)) === 'as the released session left it', 'a released chat\'s file read through the session it last ran on');
+  await eventually(async () => (await editorOf(page).count()) === 1 && (await editorOf(page).evaluate((editor) => (editor as HTMLElement & { value: string }).value)) === 'as the ended session left it', 'a released chat\'s file read through the session it last ran on');
   assert.equal(await page.evaluate<number>('window.toasts.length'), 0, 'nothing is said of a file that opened');
-  await page.evaluate('window.installation.releasedSessions.clear()');
+  await page.evaluate('window.installation.endedSessions.clear()');
   await fileTab(page).getByRole('button', { name: 'Reload' }).click();
   await fileTab(page).getByText('This session was deleted, so its files are not shown here.').waitFor();
   await said(page, 'a file of a deleted session');
   await page.evaluate("window.pressTab('Fix the flaky login test')");
-  assert.deepEqual(await page.locator('.notices [role="status"] strong').allTextContents(), ['Released'], 'that the chat is released goes on, so it stays in the chat');
+  assert.deepEqual(await page.locator('.notices [role="status"] strong').allTextContents(), ['Ended'], 'that the chat is ended goes on, so it stays in the chat');
   await page.close();
 });
 
@@ -1329,15 +1329,15 @@ test('an act of the chat that did not come about is said in a toast that names i
   await more('Rename');
   assert.deepEqual(await toasted(page), { text: '“Fix the flaky login test” was not renamed. Another change to this chat was being saved at the same moment. Try again.', tone: 'danger' }, 'a reason that says to try again is not told twice');
   await restored('store', 'putJsonEntry');
-  const releasing = (answer: Record<string, unknown> | null) => page.evaluate(`window.installation.releaseFailure = ${JSON.stringify(answer)}`);
-  await releasing({ ok: false, retriable: true, message: 'The worker refused to stop the agent.' });
-  await more('Release');
-  assert.deepEqual(await toasted(page), { text: '“Fix the flaky login test” was not released. The worker refused to stop the agent. Try again.', tone: 'danger' });
-  await releasing({ ok: false, retriable: false, message: 'This session is another Application\'s.' });
+  const ending = (answer: Record<string, unknown> | null) => page.evaluate(`window.installation.endFailure = ${JSON.stringify(answer)}`);
+  await ending({ ok: false, retriable: true, message: 'The worker refused to stop the agent.' });
+  await more('End');
+  assert.deepEqual(await toasted(page), { text: '“Fix the flaky login test” was not ended. The worker refused to stop the agent. Try again.', tone: 'danger' });
+  await ending({ ok: false, retriable: false, message: 'This session is another Application\'s.' });
   await more('Remove');
   assert.deepEqual(await toasted(page), { text: '“Fix the flaky login test” was not removed. This session is another Application\'s.', tone: 'danger', priority: 'high' });
-  await releasing(null);
-  await more('Release');
+  await ending(null);
+  await more('End');
   await page.getByText('Its agent is stopped, and its files stay where it worked.', { exact: false }).waitFor();
   await page.evaluate("window.installation.host = { methods: {} }");
   await page.locator('.notices').getByRole('button', { name: 'Resume' }).click();
@@ -1500,14 +1500,14 @@ const drawnFrame = (page: Page) => page.evaluate('new Promise((resolve) => reque
 const recorded = (page: Page, chatId: string) => page.evaluate<{ usage?: { contextUsed: number; costAmount: number } | null }>(`window.installation.store.peek(${JSON.stringify(`chats/${chatId}`)})`);
 
 // A chat as Frontier finds it when it starts again: its record alone, its agent not running.
-const released = (id: string, extra: Record<string, unknown>) => `window.installation.store.seed('chats/${id}', ${JSON.stringify({
+const ended = (id: string, extra: Record<string, unknown>) => `window.installation.store.seed('chats/${id}', ${JSON.stringify({
   id, title: `Chat ${id}`, runtimeId: 'github.com/frontierengineer/application-claude-code', workerId: 'w1', project: null, model: null, agentDefinitionId: null,
   sessionId: null, agentSessionId: `agent-${id}`, createdAt: 1, lastPromptAt: 2, releasedAt: 3, ...extra,
 })});`;
 
 test('a chat reopened, as after Frontier restarts, shows its last context and cost at once and keeps them as it resumes; one recorded without them, or of another conversation, shows none', {}, async () => {
   const usage = { agentSessionId: 'agent-kept', contextUsed: 48_000, contextWindow: 200_000, costAmount: 0.2, costCurrency: 'USD' };
-  const page = await open('compact', undefined, `${released('kept', { usage })}${released('old', {})}${released('left', { usage: { ...usage, agentSessionId: 'agent-before' } })}`);
+  const page = await open('compact', undefined, `${ended('kept', { usage })}${ended('old', {})}${ended('left', { usage: { ...usage, agentSessionId: 'agent-before' } })}`);
   const choose = async (id: string) => {
     await page.getByRole('treeitem', { name: `Chat ${id}`, exact: true }).click();
     await page.getByRole('heading', { name: `Chat ${id}` }).waitFor();

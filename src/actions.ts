@@ -56,11 +56,11 @@ export async function promptChat(context: ActionContext, input: Record<string, u
   if (!sent.ok) return sent;
 }
 
-export async function releaseChat(context: ActionContext, input: Record<string, unknown>): Promise<void | Failure | Unavailable> {
+export async function endChat(context: ActionContext, input: Record<string, unknown>): Promise<void | Failure | Unavailable> {
   const chatId = required(context, input, 'chat');
   if (typeof chatId !== 'string') return chatId;
-  const released = await context.methods.call(applicationId, 'release-chat', { chatId });
-  if (!released.ok) return released;
+  const ended = await context.methods.call(applicationId, 'end-chat', { chatId });
+  if (!ended.ok) return ended;
 }
 
 // How long a session has to hand over the requests its agent holds, for the one that waited longest to be told.
@@ -124,7 +124,7 @@ export async function listChatChoices(context: OptionSourceContext): Promise<rea
   if (!Array.isArray(chats)) return chats;
   return chats
     .sort((a, b) => (b.lastPromptAt ?? b.createdAt) - (a.lastPromptAt ?? a.createdAt))
-    .map((chat) => ({ value: chat.id, label: chat.title, description: chat.releasedAt ? text(context, 'state.released') : projectLabel(chat.project) ?? text(context, 'conversation.no_project') }));
+    .map((chat) => ({ value: chat.id, label: chat.title, description: chat.releasedAt ? text(context, 'state.ended') : projectLabel(chat.project) ?? text(context, 'conversation.no_project') }));
 }
 
 // The sessions a Chat panel can be set to open on: every public one, newest first, named by the chat that runs

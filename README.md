@@ -57,7 +57,7 @@ folder of its own, and named by that path, so pressing the same file again
 brings its tab forward and moves it to the line pressed. The path the agent
 named, absolute on its worker, is read through the session's files, which
 answer it by its path in that directory. The file shows read-only at the line
-named, with a Reload that reads it again. A released chat's files are read
+named, with a Reload that reads it again. An ended chat's files are read
 through the session it last ran on, which keeps them. A file outside the
 session's directory, a file that is not text, one cut at its first mebibyte
 and a session that was deleted are each said in the panel.
@@ -105,7 +105,7 @@ named Chat, which starts empty.
   to move the chat to each. A chat that cannot start
   says why in Frontier's words, and names a session kept after its agent did
   not open and the worktree made for it could not be removed, for the person
-  to release and delete.
+  to end and delete.
 - **A turn streams** as it runs, drawn by the Design System's
   `frontier-transcript`, the same as in every Application: the prompt as a
   bubble at the end of the line, the agent's words as Markdown with its code
@@ -130,17 +130,17 @@ named Chat, which starts empty.
   change during a session where the agent allows it. Permissions, left of the
   mode, changes how far the agent acts without asking at once, even in a turn
   that runs, and the chat keeps it, so a session it resumes on starts in it;
-  a release keeps the mode the session ran in, changed here or elsewhere. The model picker is the
+  ending it keeps the mode the session ran in, changed here or elsewhere. The model picker is the
   Design System's `frontier-combobox`: typing "deepseek flash" shows every
   DeepSeek Flash model. So are the new chat form's model, agent definition
   and project pickers.
 - **Attachments**: images, audio and files go with a prompt when the agent
   takes them. Text files go inline when it takes no embedded files. Anything
   the agent does not take is named, and nothing is sent.
-- **Release** stops the agent, keeping the conversation and the files where
-  it worked: the released session keeps its worktree or folder until it is
+- **End** stops the agent, keeping the conversation and the files where
+  it worked: the ended session keeps its worktree or folder until it is
   deleted. The next prompt, or Resume, continues it on a fresh session in the
-  same place. Removing a chat releases it and leaves its sessions to be
+  same place. Removing a chat ends it and leaves its sessions to be
   deleted by the person, as deleting one may discard work nothing else keeps.
 - **Other sessions**, such as an agent's sub-agents, are listed among the
   chats, named by their runtime, to watch and prompt.
@@ -164,7 +164,7 @@ It is keyed `permission:` and the session's id, so the next request of the
 session that waits a minute takes its place and never adds another. Once the
 request it tells of is answered, here or elsewhere, or settles, Chat withdraws
 it, or raises it again for the request of the session asked last that still
-waits a minute or more; releasing the chat withdraws it too. One answered
+waits a minute or more; ending the chat withdraws it too. One answered
 within the minute raises none. Chat follows each chat's session for
 this from the chat's first prompt, and again when the chat is resumed, so a
 request held since before the Host restarted counts from when it was asked. A
@@ -248,7 +248,7 @@ every prompt it draws, live and when the conversation is loaded again; another
 view of the same session shows the prompt as the agent was given it.
 
 The chat's record keeps in which of the agent's conversations the rules were
-sent, so a reload, another surface, a release and a restart do not send them
+sent, so a reload, another surface, ending the chat and a restart do not send them
 again. They go again with the next spoken turn when the agent began another
 conversation, when a prompt was `/compact`, `/clear`, `/new` or `/reset`, and
 when the context the agent reports falls to less than half the most it has
@@ -265,16 +265,17 @@ Agents and other Applications call them too.
 | Method | What it does |
 | --- | --- |
 | `create-chat` | Starts a chat on a runtime and worker, in a new worktree of a project, a workspace of one shared, or a folder of its own, in a permission mode the runtime offers, optionally on an id the caller chose, and sends its first prompt. |
-| `prompt-chat` | Sends a prompt, resuming a released chat first; `spoken` says the person said it in real time. |
-| `resume-chat` | Starts a released chat again on a fresh session. |
+| `prompt-chat` | Sends a prompt, resuming an ended chat first; `spoken` says the person said it in real time. |
+| `resume-chat` | Starts an ended chat again on a fresh session. |
 | `settle-start` | Ends a start Frontier stopped under, and leaves one that still runs; the views call it. |
-| `release-chat` | Stops a chat's agent, keeping the conversation and the files where it worked. |
-| `remove-chat` | Releases a chat and removes it from Chat. |
+| `end-chat` | Stops a chat's agent, keeping the conversation and the files where it worked. `release-chat` is its older name. |
+| `remove-chat` | Ends a chat and removes it from Chat. |
 | `list-chats` | Every chat, most recently prompted first. |
 
 Actions, for the Command Palette and for agents as tools: `new-chat` (Alt+N),
 `start-chat`, `open-chat`, `prompt-chat`, `release-chat` and `open-approval`,
-which the Approvals badge runs. The `chats` option source lists the chats for
+which the Approvals badge runs. `release-chat` is titled End chat, and keeps the
+id that key bindings hold. The `chats` option source lists the chats for
 their inputs.
 
 ## Layout

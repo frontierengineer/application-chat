@@ -38,12 +38,12 @@ function surface(options: { held?: readonly DeckPanel[]; answers?: Record<string
 const tab = (panelId: string, key: string, values: DeckPanel['values'], targetId = 't-1'): DeckPanel => ({ instanceId: `i-${key}`, panelId, values, front: true, key, title: 'New chat', targetId, targetMode: targetId === '' ? '' : 'multi' });
 
 test('Open chat opens the chat keyed by its id, with the Chat panel\'s values naming the chat and its session, and the chat\'s name for its tab', async () => {
-  const { asked, run } = surface({ chats: { c1: { id: 'c1', title: 'Fix the flaky login test', sessionId: 'session-7' }, c2: { id: 'c2', title: 'Released', sessionId: null } } });
+  const { asked, run } = surface({ chats: { c1: { id: 'c1', title: 'Fix the flaky login test', sessionId: 'session-7' }, c2: { id: 'c2', title: 'Ended', sessionId: null } } });
   assert.equal(await run('open-chat', { chat: 'c1' }), undefined);
   assert.equal(await run('open-chat', { chat: 'c2' }), undefined);
   assert.deepEqual(asked, [
     { panelId: 'chat', request: { key: 'c1', values: { chat: 'c1', sessionId: 'session-7', new: false }, title: 'Fix the flaky login test' } },
-    { panelId: 'chat', request: { key: 'c2', values: { chat: 'c2', sessionId: '', new: false }, title: 'Released' } },
+    { panelId: 'chat', request: { key: 'c2', values: { chat: 'c2', sessionId: '', new: false }, title: 'Ended' } },
   ]);
 });
 

@@ -35,6 +35,7 @@ export interface ChatRecord {
   agentSessionId: string | null;
   createdAt: number;
   lastPromptAt: number | null;
+  // When the chat was ended, null while it runs. Kept, and listed, under its older name; list-chats says endedAt beside it.
   releasedAt: number | null;
   // While the agent starts in the background; null once it runs or failed. A start whose Host stopped under it leaves it
   // here, for settle-start to end.
@@ -52,6 +53,11 @@ export interface ChatRecord {
   // The context and cost the agent last truly reported, and the conversation they are of, so a view shows them at once.
   // Read it through keptUsage. null or absent when nothing is known of the conversation the chat is in.
   usage?: ChatUsage | null;
+}
+
+// A chat as list-chats answers it.
+export interface ListedChat extends ChatRecord {
+  endedAt: number | null;
 }
 
 // since is when it began, the prompt what the agent is to be sent, and step the last step Frontier said it took, worded
