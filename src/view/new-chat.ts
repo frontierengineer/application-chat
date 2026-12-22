@@ -65,6 +65,9 @@ function settingInput(field: Field, value: string | number | boolean | undefined
   return h('input', { type: 'text', name: field.key, value: String(value ?? field.default ?? '') });
 }
 
+// What the Work in list's choice of a branch that exists is worth, which no workspace's id is.
+const EXISTING_BRANCH = 'existing-branch';
+
 let fieldCounter = 0;
 
 // A question mark whose words show on hover and, pressed, in a popover beside it; the popover's id is what a
@@ -115,6 +118,10 @@ export class NewChatForm {
   private projectId = '';
   // '' for a new worktree of the project, or the id of a workspace of it to share.
   private workspaceId = '';
+  // Whether the new worktree is to be on a branch that exists, the one the branch field names.
+  private onExisting = false;
+  // The local branches of each project asked about, by its id.
+  private readonly branches = new Map<string, readonly string[]>();
   // The permission mode the person chose in this form; null until they choose one.
   private permissionMode: PermissionMode | null = null;
   // The Surface's last choices are taken once, as the form first loads; after that the form keeps the person's own.
@@ -140,6 +147,8 @@ export class NewChatForm {
   private readonly project = h('select', { name: 'project' });
   private readonly workspace = h('select', { name: 'workspace' });
   private readonly workName = h('input', { type: 'text', name: 'workName', maxlength: '30', autocomplete: 'off', spellcheck: 'false' });
+  private readonly branchChoices = h('datalist', { id: 'new-chat-branches' });
+  private readonly branch = h('input', { type: 'text', name: 'branch', list: 'new-chat-branches', autocomplete: 'off', spellcheck: 'false' });
   private readonly definition = h('select', { name: 'agentDefinition' });
   private readonly definitionField: HTMLElement;
   private readonly projectField: HTMLElement;
@@ -161,15 +170,20 @@ export class NewChatForm {
       this.fileInput.value = '';
     });
     this.workName.placeholder = t('new.work_name_placeholder');
+    this.branch.placeholder = t('new.branch_placeholder');
     this.definitionField = searchable(this.definition, t('new.find'), t('new.no_match'));
     this.projectField = searchable(this.project, t('new.find'), t('new.no_match'));
     this.project.addEventListener('change', () => {
       this.projectId = this.project.value;
       this.workspaceId = '';
+      this.onExisting = false;
+      this.branch.value = '';
       this.draw();
     });
     this.workspace.addEventListener('change', () => {
-      this.workspaceId = this.workspace.value;
+      this.onExisting = this.workspace.value === EXISTING_BRANCH;
+      this.workspaceId = this.onExisting ? '' : this.workspace.value;
+      if (this.onExisting) void this.loadBranches();
       this.draw();
     });
     this.options.append(h('summary', info(t('new.more_options'), t('info.options')), h('strong', {}, t('new.more_options'))), this.optionsBody);
@@ -181,6 +195,7 @@ export class NewChatForm {
       this.readiness,
       this.setup,
       this.options,
+      this.branchChoices,
       this.problem,
       ds('frontier-row', { justify: 'end' },
         host.cancel ? h('button', { type: 'button', 'data-variant': 'ghost', ...info(t('new.cancel'), t('info.cancel')), onclick: () => host.cancel?.() }, t('new.cancel')) : null,
@@ -510,8 +525,25 @@ export class NewChatForm {
     return h('option', { value, disabled: problem !== null, selected }, problem === null ? label : `${label} · ${problem}`);
   }
 
+  // The local branches of the project chosen, to choose one of; a branch only its remote has is typed. One that a
+  // worktree of the project is on already is among its workspaces instead.
+  private async loadBranches(): Promise<void> {
+    const project = this.chosenProject();
+    if (project === null) return;
+    const read = await this.host.context.projects.readRepository(project.workerId, project.directory);
+    if (read.ok) this.branches.set(project.id, read.value.branches);
+    this.drawBranches();
+  }
+
+  private drawBranches(): void {
+    const project = this.chosenProject();
+    const taken = new Set(project?.workspaces.map((workspace) => workspace.branch));
+    const free = (project === null ? [] : this.branches.get(project.id) ?? []).filter((branch) => !taken.has(branch));
+    this.branchChoices.replaceChildren(...free.map((branch) => h('option', { value: branch })));
+  }
+
   // Where the agent works: in no project, in a folder of its own; or in a project on the chosen worker, in a new
-  // worktree on a branch from the project's base, named from the work name, or in a workspace of the project already
+  // worktree on a branch from the project's base, named from the work name, or on a branch that exists, or in a workspace of the project already
   // there, shared. A worker with no project says so behind a question mark beside the field's label.
   private drawProject(): HTMLElement[] {
     const t = this.host.t;
@@ -527,16 +559,21 @@ export class NewChatForm {
     const project = this.chosenProject();
     if (project === null) {
       this.workspaceId = '';
+      this.onExisting = false;
       return fields;
     }
     if (this.chosenWorkspace() === null) this.workspaceId = '';
     this.workspace.replaceChildren(
-      h('option', { value: '', selected: this.workspaceId === '' }, t('new.new_branch_from', { base: project.base })),
+      h('option', { value: '', selected: this.workspaceId === '' && !this.onExisting }, t('new.new_branch_from', { base: project.base })),
+      h('option', { value: EXISTING_BRANCH, selected: this.onExisting }, t('new.existing_branch')),
       ...project.workspaces.map((workspace) => NewChatForm.option(workspace.id, workspace.branch ?? t('new.checkout'), workspace.problem, workspace.id === this.workspaceId)),
     );
-    this.workspace.value = this.workspaceId;
+    this.workspace.value = this.onExisting ? EXISTING_BRANCH : this.workspaceId;
     fields.push(field(t('new.project_workspace'), this.workspace, t('info.project_workspace')));
-    if (this.workspaceId === '') fields.push(field(t('new.work_name'), this.workName, t('info.work_name')));
+    if (this.onExisting) {
+      this.drawBranches();
+      fields.push(field(t('new.branch'), this.branch, t('info.branch')));
+    } else if (this.workspaceId === '') fields.push(field(t('new.work_name'), this.workName, t('info.work_name')));
     return fields;
   }
 
@@ -546,6 +583,11 @@ export class NewChatForm {
     if (this.prompt.value.trim() === '' && this.attachments.length === 0) {
       this.problem.textContent = t('new.prompt_required');
       this.prompt.focus();
+      return;
+    }
+    if (this.onExisting && this.chosenProject() !== null && this.branch.value.trim() === '') {
+      this.problem.textContent = t('new.branch_required');
+      this.branch.focus();
       return;
     }
     const prompt = this.prompt.value;
@@ -565,7 +607,8 @@ export class NewChatForm {
     if (workspace !== null) input.workspaceId = workspace.id;
     else if (project !== null) {
       input.projectId = project.id;
-      if (this.workName.value.trim() !== '') input.workName = this.workName.value.trim();
+      if (this.onExisting) input.branch = this.branch.value.trim();
+      else if (this.workName.value.trim() !== '') input.workName = this.workName.value.trim();
     }
     this.busy = true;
     this.problem.textContent = '';
@@ -589,6 +632,8 @@ export class NewChatForm {
       this.prompt.value = '';
       this.title.value = '';
       this.workName.value = '';
+      this.branch.value = '';
+      this.onExisting = false;
       this.attachments = [];
       this.drawChips();
       this.host.created(answer.value.chatId, prompt, attachments);

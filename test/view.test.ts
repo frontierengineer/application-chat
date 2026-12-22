@@ -484,7 +484,7 @@ test('the new chat form starts a chat in a new worktree of a project of the work
   await page.getByLabel('Runtime', { exact: true }).selectOption('github.com/frontierengineer/application-opencode');
   assert.deepEqual(await optionsOf(page, 'project'), ['No project', 'frontier', 'gone · Its directory is gone from Laptop. (disabled)'], 'each project of the worker, one that cannot be worked in shown with why and not chosen');
   await chooseProject(page, 'frontier');
-  assert.deepEqual(await optionsOf(page, 'workspace'), ['A new branch from main', 'Its own checkout', 'fix-login', 'old-branch · Its directory is gone from Laptop. (disabled)'], 'a new worktree from the base, or a workspace of the project to share');
+  assert.deepEqual(await optionsOf(page, 'workspace'), ['A new branch from main', 'A new worktree on a branch that exists', 'Its own checkout', 'fix-login', 'old-branch · Its directory is gone from Laptop. (disabled)'], 'a new worktree from the base, or a workspace of the project to share');
   assert.equal(await page.getByLabel('Work in', { exact: true }).inputValue(), '');
   assert.equal(await page.getByLabel('Work name', { exact: true }).getAttribute('data-info'), "Names the new worktree's branch, such as fix-login, which Frontier names when it is left empty.", 'the work name says in its info that it names the branch');
   assert.equal(await page.locator('.setup').textContent(), "The project's setup runs as the new worktree is made: npm ci");
@@ -499,6 +499,30 @@ test('the new chat form starts a chat in a new worktree of a project of the work
   assert.deepEqual([calls[0]?.input.projectId, calls[0]?.input.workName, calls[0]?.input.workspaceId], ['frontier', 'Fix login', undefined]);
   assert.equal(calls[0]?.input.runtimeId, 'github.com/frontierengineer/application-opencode');
   await eventually(async () => /OpenCode on Laptop · frontier · fix-login-2$/.test((await page.locator('.conversation-header .meta').textContent()) ?? ''), 'the chat to name its project and the branch Frontier named, fix-login being taken');
+  await page.close();
+});
+
+test('the new chat form starts a chat in a new worktree on a branch that exists, chosen of the project\'s own that no worktree is on or typed, and asks for its name', {}, async () => {
+  const page = await open('deck');
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  await chooseProject(page, 'frontier');
+  await page.getByLabel('Work in', { exact: true }).selectOption({ label: 'A new worktree on a branch that exists' });
+  const offered = () => page.locator('#new-chat-branches option').evaluateAll((list) => list.map((option) => (option as HTMLOptionElement).value));
+  await eventually(async () => (await offered()).length > 0, 'the branches of the project');
+  assert.deepEqual(await offered(), ['main', 'release-2'], 'a branch a worktree is on is one of the workspaces instead');
+  assert.equal(await page.getByLabel('Work name', { exact: true }).count(), 0, 'a branch that exists has its name');
+  assert.equal(await page.locator('.setup').textContent(), "The project's setup runs as the new worktree is made: npm ci");
+  await page.getByLabel('Prompt', { exact: true }).fill('Carry on the release');
+  await page.getByRole('button', { name: 'Start chat' }).click();
+  await eventually(async () => (await page.locator('.new-chat [role="alert"]').textContent()) === 'Name the branch the new worktree is on.', 'the branch to be asked for');
+  await page.getByLabel('Branch', { exact: true }).fill('release-2');
+  assert.deepEqual((await pickersOf(page)).slice(1, 4), ['Project: frontier', 'Work in: A new worktree on a branch that exists', 'Branch: release-2']);
+  await shot(page, 'deck-new-chat-branch');
+  await page.getByRole('button', { name: 'Start chat' }).click();
+  await page.locator('[data-part="user"]').first().waitFor();
+  const calls = await page.evaluate<{ input: Record<string, unknown> }[]>("window.installation.calls.filter(({ method }) => method === 'create-chat')");
+  assert.deepEqual([calls.length, calls[0]?.input.projectId, calls[0]?.input.branch, calls[0]?.input.workName, calls[0]?.input.workspaceId], [1, 'frontier', 'release-2', undefined, undefined]);
+  await eventually(async () => /Claude Code on Laptop · frontier · release-2$/.test((await page.locator('.conversation-header .meta').textContent()) ?? ''), 'the chat to name the branch it is on');
   await page.close();
 });
 

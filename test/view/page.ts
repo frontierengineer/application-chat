@@ -28,6 +28,7 @@ const frontier = fakeProject('frontier', 'w1', '/repo', ['fix-login', 'old-branc
 frontier.workspaces[1]!.sessionIds.push('session-elsewhere');
 frontier.workspaces[2]!.problem = 'Its directory is gone from Laptop.';
 frontier.setupCommands = ['npm ci'];
+frontier.branches = ['main', 'fix-login', 'old-branch', 'release-2'];
 installation.projects.push(frontier, { ...fakeProject('gone', 'w1', '/gone'), problem: 'Its directory is gone from Laptop.' });
 
 function live(): { session: FakeSession; turnId: string } | undefined {

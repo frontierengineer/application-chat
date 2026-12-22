@@ -3,7 +3,7 @@ import type { PermissionMode, PromptContentPart, RuntimeModelSelection, SessionU
 export const applicationId = 'github.com/frontierengineer/application-chat';
 
 // The project a chat works in, and its workspace there: the worktree made for the chat's first session, on a branch
-// named from the work name, or a workspace of the project the chat shares, its own checkout or another session's
+// named from the work name or on one that exists, or a workspace of the project the chat shares, its own checkout or another session's
 // worktree. Every session the chat starts afterwards works in that same workspace.
 export interface ChatProject {
   projectId: string;
@@ -16,6 +16,8 @@ export interface ChatProject {
   // What the person named the chat's work, which its new worktree's branch is named from; null where Frontier names
   // it, or the chat shares a workspace.
   workName: string | null;
+  // The branch that exists the chat's new worktree is to be on; absent where its branch is a new one.
+  onBranch?: string;
 }
 
 export interface ChatRecord {
@@ -103,6 +105,8 @@ export interface CreateChatInput {
   // A new worktree of this project, its branch named from workName, or Frontier's own name without one.
   projectId?: string;
   workName?: string;
+  // Or the new worktree is on this branch, which exists: a local one, or one a remote had when it was last fetched.
+  branch?: string;
   // Or this workspace of a project, shared: the project's own checkout or another session's worktree.
   workspaceId?: string;
   prompt?: ChatPrompt;

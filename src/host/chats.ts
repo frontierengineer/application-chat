@@ -132,7 +132,7 @@ async function sessionOf(context: MethodCallContext, chat: ChatRecord): Promise<
 
 // What a session of the chat is created with. One that resumes the chat's conversation works where that conversation
 // began, so it names no project or workspace. Otherwise it works in the chat's workspace once the chat has one, in a
-// new worktree of the chat's project, its branch named from the work name, until then, or else in a folder of its own.
+// new worktree of the chat's project, on the branch the chat names or one named from the work name, until then, or else in a folder of its own.
 function sessionOptions(chat: ChatRecord): SessionCreateOptions {
   const options: SessionCreateOptions = { runtimeId: chat.runtimeId, workerId: chat.workerId };
   const project = chat.project ?? null;
@@ -140,7 +140,8 @@ function sessionOptions(chat: ChatRecord): SessionCreateOptions {
   else if (project?.workspaceId) options.workspaceId = project.workspaceId;
   else if (project) {
     options.projectId = project.projectId;
-    if (project.workName) options.workName = project.workName;
+    if (project.onBranch) options.branch = project.onBranch;
+    else if (project.workName) options.workName = project.workName;
   }
   if (chat.agentDefinitionId) options.agentDefinitionId = chat.agentDefinitionId;
   if (chat.model) options.model = chat.model;
@@ -209,12 +210,25 @@ async function createSession(context: MethodCallContext, chat: ChatRecord, since
   return created;
 }
 
+// A Frontier older than branches that exist passes over the one asked for and makes a new one, so a session on another
+// branch is taken back, its worktree with it, before the agent is sent anything.
+async function onAnotherBranch(context: MethodCallContext, chat: ChatRecord, session: Session): Promise<Failure | null> {
+  const branch = chat.project?.onBranch;
+  if (branch === undefined || chat.project?.workspaceId || chat.agentSessionId || session.branch() === branch) return null;
+  await context.sessions.end(session.id);
+  const deleted = await context.sessions.delete(session.id);
+  if (!deleted.ok) void context.logger.warn('A session made on another branch than the one asked for was not deleted', { chatId: chat.id, sessionId: session.id, reason: deleted.message });
+  return failure(t(context, 'error.branch_unsupported', { branch }), false, 'branch');
+}
+
 // Starts the chat's session and keeps it on the record. A chat ended, or started again, meanwhile keeps what it has,
 // and the session made here is ended.
 async function startSession(context: MethodCallContext, chat: ChatRecord, since: number): Promise<Answer<{ chat: ChatRecord; session: Session }>> {
   const created = await createSession(context, chat, since);
   if (!created.ok) return createFailed(context, created);
   const session = created.value;
+  const refused = await onAnotherBranch(context, chat, session);
+  if (refused !== null) return refused;
   const saved = await update(context, chat.id, (current) => (current.starting?.since !== since ? current : {
     ...withWorkspace(current, session),
     sessionId: session.id,
@@ -465,6 +479,9 @@ export async function createChat(context: MethodCallContext, input: Record<strin
   const workName = optionalString(input, 'workName');
   if (workName === null) return bad(context, 'workName', 'error.work_name_text');
   if (workName !== undefined && projectId === undefined) return bad(context, 'workName', 'error.work_name_without_project');
+  const branch = optionalString(input, 'branch');
+  if (branch === null) return bad(context, 'branch', 'error.branch_text');
+  if (branch !== undefined && (projectId === undefined || workName !== undefined)) return bad(context, 'branch', 'error.branch_alone');
   const prompt = input.prompt === undefined || input.prompt === '' ? undefined : readPrompt(input.prompt);
   if (prompt === null) return bad(context, 'prompt', 'error.prompt_shape');
   const attachments = readAttachments(input.attachments);
@@ -480,7 +497,7 @@ export async function createChat(context: MethodCallContext, input: Record<strin
     return failure(t(context, 'error.permission_mode_not_offered', { runtime: runtime.value.title, mode: t(context, `permission.${permissionMode}`) }), false, 'permissionMode');
   }
 
-  const project = await projectOf(context, workerId, projectId, workspaceId, workName);
+  const project = await projectOf(context, workerId, projectId, workspaceId, workName, branch);
   if (project !== null && 'ok' in project) return project;
 
   const since = Date.now();
@@ -540,12 +557,13 @@ async function projectOf(
   projectId: string | undefined,
   workspaceId: string | undefined,
   workName: string | undefined,
+  onBranch: string | undefined,
 ): Promise<ChatProject | Failure | Unavailable | null> {
   if (projectId !== undefined) {
     const found = await context.projects.get(projectId);
     if (!found.ok) return found.unavailable || found.retriable ? found : failure(t(context, 'error.no_such_project'), false, 'projectId');
     if (found.value.workerId !== workerId) return failure(t(context, 'error.project_elsewhere'), false, 'projectId');
-    return { projectId: found.value.id, title: found.value.name, workspaceId: null, branch: null, workName: workName ?? null };
+    return { projectId: found.value.id, title: found.value.name, workspaceId: null, branch: null, workName: workName ?? null, ...(onBranch === undefined ? {} : { onBranch }) };
   }
   if (workspaceId === undefined) return null;
   const listed = await context.projects.list();

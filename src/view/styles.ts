@@ -79,6 +79,7 @@ frontier-badge[data-state="running"]::before { animation: chat-pulse var(--chat-
 .new-chat .pickers > .field { flex: 1 1 10.5rem; }
 .new-chat .pickers::after { content: ""; flex: 1000 1 0; }
 .new-chat .pickers select { min-inline-size: max-content; }
+.new-chat input[list]::-webkit-calendar-picker-indicator { display: none !important; }
 .new-chat .readiness { flex-wrap: wrap; align-items: center; }
 .new-chat .readiness p { margin: 0; flex: 1 1 14rem; }
 .new-chat .setup { margin: 0; color: var(--frontier-color-text-muted); font-size: var(--frontier-font-size-small); }
