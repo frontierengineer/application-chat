@@ -150,6 +150,11 @@
         "description": "Starts a released chat again on a fresh session that continues its conversation, in the workspace of its project, or the folder of its own, it worked in before, and in the permission mode its last session ran in. Does nothing to a chat that is running. Input: chatId (string), wait (boolean, default true): false answers at once, with sessionId null, and starts it in the background. Answers { sessionId }."
       },
       {
+        "id": "settle-start",
+        "title": "Settle start",
+        "description": "Ends a start that Frontier stopped under, which would otherwise leave the chat starting for ever: the chat runs where its session is there and was sent its prompt, and otherwise says it did not start, its prompt's words kept to send again. Leaves a start that still runs. Chat's own views call it. Input: chatId (string). Answers { starting }, true while the start still runs."
+      },
+      {
         "id": "release-chat",
         "title": "Release chat",
         "description": "Stops a chat's agent and ends its session, keeping the conversation and the files where it worked so the chat can resume. Input: chatId (string). Answers { released }, false when it was not running."

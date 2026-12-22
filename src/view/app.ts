@@ -26,6 +26,9 @@ type Selection = { kind: 'chat'; id: string } | { kind: 'session'; id: string } 
 // How long after the Deck could not keep a tab's name it is given again.
 const TITLE_AGAIN_MILLISECONDS = 1000;
 
+// How often a chat still starting is asked after, as the Host may have stopped under its start.
+const START_ASKED_MILLISECONDS = 15_000;
+
 // How the list shows the chats: in a group per project, the default, each most recently active first; all of them by
 // when each was last active or created, or by name; or in a group per runtime or per worker. The Surface keeps the
 // choice.
@@ -75,6 +78,7 @@ export class ChatApp {
   private runtimesAsked = 0;
   private drafts: Record<string, string>;
   private draftTimer = 0;
+  private startTimer = 0;
   private tabTitle: string | null = null;
   private closing = false;
   // What the approvals badge last said, so it is told only of a change.
@@ -160,11 +164,13 @@ export class ChatApp {
     this.context.lifecycle.onFocus(() => this.conversation?.focus());
     this.context.lifecycle.onUnmount(() => {
       this.conversation?.dispose();
+      window.clearTimeout(this.startTimer);
       this.flushDrafts();
     });
     await Promise.all([this.loadChats(), this.loadSessions(), this.reloadRuntimes(), this.reloadWorkers(), this.reloadProjects()]);
     this.loaded = true;
     this.drawBadge();
+    this.settleStarts();
     if (this.layout === 'list') {
       this.drawAll();
       return;
@@ -338,7 +344,26 @@ export class ChatApp {
       this.drawList();
       this.refreshMain();
       this.drawBadge();
+      this.settleStarts();
     });
+  }
+
+  // Asks the Host after each chat that says it is starting, now and every while until none does: it ends a start that
+  // Frontier stopped under, which nothing else would, and leaves one that runs.
+  private settleStarts(): void {
+    const starting = [...this.chats.values()].filter((chat) => chat.starting);
+    if (starting.length === 0 || this.startTimer !== 0) return;
+    for (const chat of starting) void this.call('settle-start', { chatId: chat.id });
+    this.startTimer = window.setTimeout(() => {
+      this.startTimer = 0;
+      this.settleStarts();
+    }, START_ASKED_MILLISECONDS);
+  }
+
+  // Whether a session is one a chat is starting: until the chat has it, it is listed as that chat alone.
+  private isStarting(session: Session): boolean {
+    return !session.isActive() && [...this.chats.values()].some((chat) => chat.starting && chat.sessionId === null
+      && chat.runtimeId === session.runtimeId && chat.workerId === session.workerId && session.createdAt >= chat.starting.since);
   }
 
   // The approvals badge, which a person may pin to the workstation's badge dock: how many of Chat's chats have an agent
@@ -479,7 +504,7 @@ export class ChatApp {
       });
     const chatSessions = new Set([...this.chats.values()].map((chat) => chat.sessionId).filter(Boolean));
     const sessions = [...this.sessions.values()]
-      .filter((session) => !chatSessions.has(session.id) && session.visibility === 'public' && matches(`${this.runtimeTitle(session.runtimeId)} ${this.workerTitle(session.workerId)}`))
+      .filter((session) => !chatSessions.has(session.id) && !this.isStarting(session) && session.visibility === 'public' && matches(`${this.runtimeTitle(session.runtimeId)} ${this.workerTitle(session.workerId)}`))
       .map((session) => {
         const title = t('list.session_title', { runtime: this.runtimeTitle(session.runtimeId) });
         const projectId = session.projectId();
@@ -541,6 +566,7 @@ export class ChatApp {
         this.pendingFiles.delete(key);
       },
       runtimeTitle: (id) => this.runtimeTitle(id),
+      workerTitle: (id) => this.workerTitle(id),
       draft: (key) => this.drafts[key] ?? '',
       saveDraft: (key, value) => {
         if (value === '') delete this.drafts[key];

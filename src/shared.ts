@@ -36,12 +36,14 @@ export interface ChatRecord {
   createdAt: number;
   lastPromptAt: number | null;
   releasedAt: number | null;
-  // While the agent starts in the background, since when and the prompt it is to be sent; null once it runs or failed.
-  starting?: { since: number; prompt: ChatPrompt | null } | null;
+  // While the agent starts in the background; null once it runs or failed. A start whose Host stopped under it leaves it
+  // here, for settle-start to end.
+  starting?: ChatStart | null;
   // Why the agent last failed to start, in the runtime's or Frontier's words; null when it started.
   startFailure?: string | null;
-  // The first prompt, not sent because its agent does not take files attached to it: its words, and the names and
-  // kinds of the files refused, never the files. null or absent once a prompt is sent, or when nothing was refused.
+  // The first prompt, not sent because its agent does not take files attached to it, its words and the names and kinds
+  // of the files refused, never the files; or the words of a prompt whose start was lost, with no file refused. null or
+  // absent once a prompt is sent, or when each was.
   unsent?: UnsentPrompt | null;
   // Where the agent was sent the rules for real time: its own id for the conversation, and the most context it has
   // reported since, as a fall well below that is a compaction, which may have lost them. null or absent when the next
@@ -50,6 +52,15 @@ export interface ChatRecord {
   // The context and cost the agent last truly reported, and the conversation they are of, so a view shows them at once.
   // Read it through keptUsage. null or absent when nothing is known of the conversation the chat is in.
   usage?: ChatUsage | null;
+}
+
+// since is when it began, the prompt what the agent is to be sent, and step the last step Frontier said it took, worded
+// for the person; late once the agent has not connected within thirty seconds.
+export interface ChatStart {
+  since: number;
+  prompt: ChatPrompt | null;
+  step?: string;
+  late?: true;
 }
 
 // agentSessionId is the agent's own id for the conversation, or the session's while the agent has given none.

@@ -92,6 +92,7 @@ export interface ConversationHost extends ViewEnvironment {
   pendingFiles(key: string): readonly Attachment[];
   settled(key: string): void;
   runtimeTitle(runtimeId: string): string;
+  workerTitle(workerId: string): string;
   draft(key: string): string;
   saveDraft(key: string, text: string): void;
   promptName(title: string, value: string): Promise<string | null>;
@@ -183,6 +184,8 @@ export class Conversation {
   private readonly chips = ds('frontier-row', { wrap: true, gap: '2', class: 'chips' });
   private readonly choices = ds('frontier-row', { wrap: true, gap: '2' });
   private readonly status = h('span', { class: 'status', 'aria-live': 'polite' });
+  // Said while the agent starts, one element throughout, so a step written meanwhile neither starts it over nor says it again.
+  private readonly startingStatus = h('span', { class: 'starting' });
   private readonly sendButton = h('button', { type: 'submit', 'data-variant': 'primary' });
   private readonly stopButton = h('button', { type: 'button', 'data-variant': 'outline' });
   private readonly attachButton = h('button', { type: 'button', 'data-variant': 'ghost' });
@@ -227,6 +230,7 @@ export class Conversation {
     this.transcript.setAttribute('label', t('conversation.transcript'));
     this.transcript.labels = transcriptLabels(t);
     this.empty = ds('frontier-empty', {}, icon('chat'), h('h2', {}, t('conversation.empty_heading')), h('p', {}, t('conversation.empty')));
+    this.startingStatus.append(h('progress', { 'aria-label': t('composer.starting_label') }), t('composer.starting_hint'));
     this.composer = h('form', { 'aria-label': t('composer.form') },
       ds('frontier-card', { class: 'composer' },
         ds('frontier-stack', { gap: '2' },
@@ -334,7 +338,7 @@ export class Conversation {
   // none, the files this view still holds, and why nothing was sent. The turn shown for it goes, as none was sent.
   private takeUnsent(): void {
     const unsent = this.handle.record?.unsent ?? null;
-    if (unsent === null || this.unsentTaken) return;
+    if (unsent === null || this.unsentTaken || this.handle.record?.starting) return;
     this.unsentTaken = true;
     const t = this.host.t;
     this.attachments.push(...this.host.pendingFiles(this.handle.key));
@@ -344,7 +348,8 @@ export class Conversation {
       this.host.saveDraft(this.handle.key, unsent.prompt);
       this.autosize();
     }
-    this.problem.textContent = t('composer.refused', { kinds: unsent.kinds.map((kind) => t(`composer.kind_${kind}`)).join(', '), names: unsent.refused.join(', ') });
+    // One whose start was lost comes back with no file refused: the chat's notice says why it was not sent.
+    if (unsent.refused.length > 0) this.problem.textContent = t('composer.refused', { kinds: unsent.kinds.map((kind) => t(`composer.kind_${kind}`)).join(', '), names: unsent.refused.join(', ') });
     if (this.shownPrompt !== null && !this.fed) this.transcript.replay(this.usage.history([]));
     this.drawPending();
   }
@@ -738,12 +743,17 @@ export class Conversation {
     const t = this.host.t;
     const session = this.handle.session();
     const notices: Notice[] = [];
-    if (!session && this.handle.record?.startFailure && !this.handle.record.starting) {
-      notices.push({ tone: 'danger', title: t('notice.start_failed_title'), text: this.handle.record.startFailure, ...(this.handle.resume ? { action: { label: t('notice.try_again'), said: t('info.try_again_start'), run: () => void this.resume() } } : {}) });
-    } else if (!session && this.handle.record?.releasedAt && !this.handle.record.starting) {
+    const starting = this.handle.record?.starting ?? null;
+    if (starting?.late) {
+      // Frontier's words for a step name the worker by its id, which a person knows by its name.
+      const step = (starting.step ?? '').replaceAll(this.handle.workerId, this.host.workerTitle(this.handle.workerId)).replace(/[.…\s]+$/, '');
+      notices.push({ tone: 'warning', title: t('notice.late_title'), text: step === '' ? t('notice.late') : t('notice.late_step', { step }) });
+    } else if (!starting && this.handle.record?.startFailure && (!session || session.isActive())) {
+      notices.push({ tone: 'danger', title: t('notice.start_failed_title'), text: this.handle.record.startFailure, ...(this.handle.resume && !session ? { action: { label: t('notice.try_again'), said: t('info.try_again_start'), run: () => void this.resume() } } : {}) });
+    } else if (!starting && !session && this.handle.record?.releasedAt) {
       notices.push({ tone: 'info', title: t('notice.released_title'), text: t('notice.released'), ...(this.handle.resume ? { action: { label: t('conversation.resume'), said: t('info.resume'), run: () => void this.resume() } } : {}) });
     }
-    if (session && !session.isActive()) notices.push({ tone: 'warning', title: t('notice.inactive_title'), text: session.inactiveReason() ?? t('notice.inactive') });
+    if (!starting && session && !session.isActive()) notices.push({ tone: 'warning', title: t('notice.inactive_title'), text: session.inactiveReason() ?? t('notice.inactive') });
     if (this.replayUnavailable) notices.push({ tone: 'info', title: t('notice.no_replay_title'), text: t('notice.no_replay') });
     if (this.historyProblem) {
       notices.push({ tone: 'warning', title: t('notice.history_title'), text: this.historyProblem, action: { label: t('notice.try_again'), said: t('info.try_again_history'), run: () => { const live = this.handle.session(); if (live) void this.loadHistory(live); } } });
@@ -761,11 +771,12 @@ export class Conversation {
     const turn = session?.currentTurn() ?? null;
     const inactive = session !== null && !session.isActive();
     const starting = Boolean(this.handle.record?.starting);
+    this.element.toggleAttribute('data-starting', starting);
     window.clearInterval(this.ticker);
     // What the composer says sits in its own bar, so the composer never moves as a turn starts and ends.
     const statusParts: (HTMLElement | string)[] = [];
     if (starting) {
-      statusParts.push(t('composer.starting_hint'));
+      statusParts.push(this.startingStatus);
     } else if (inactive) {
       statusParts.push(t('composer.inactive_hint'));
     } else if (turn && turn.startedAt !== null) {
@@ -794,7 +805,7 @@ export class Conversation {
         this.drawComposer();
       } }, t('turn.cancel_queued')));
     }
-    this.status.replaceChildren(...statusParts);
+    if (statusParts.length !== 1 || this.status.childNodes.length !== 1 || statusParts[0] !== this.status.firstChild) this.status.replaceChildren(...statusParts);
     this.stopButton.hidden = !turn;
     this.sendButton.disabled = this.sending || inactive || starting;
     this.sendButton.setAttribute('aria-busy', String(this.sending));
