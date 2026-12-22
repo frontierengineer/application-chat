@@ -19,6 +19,12 @@ export function asText(attachment: Attachment): string | null {
   }
 }
 
+// An attached file has no place on any machine, so its uri names it in a scheme of its own, never a file: path an agent
+// or a transcript would look for on the worker.
+export function attachmentUri(name: string): string {
+  return `attachment:///${encodeURIComponent(name)}`;
+}
+
 export function buildPrompt(text: string, attachments: readonly Attachment[], capabilities: PromptCapabilities): Built {
   if (attachments.length === 0) return { ok: true, prompt: text };
   const parts: PromptContentPart[] = [];
@@ -26,7 +32,7 @@ export function buildPrompt(text: string, attachments: readonly Attachment[], ca
   const refused: string[] = [];
   const kinds = new Set<string>();
   for (const attachment of attachments) {
-    const uri = `file:///${encodeURIComponent(attachment.name)}`;
+    const uri = attachmentUri(attachment.name);
     if (attachment.type.startsWith('image/')) {
       if (capabilities.image) parts.push({ type: 'image', data: attachment.data, mimeType: attachment.type, uri: null });
       else {

@@ -651,7 +651,7 @@ test('create-chat sends the files attached with its first prompt as the composer
   assert.deepEqual(installation.sessionMap.get('session-1')?.prompts, [[
     { type: 'text', text: 'Look at these' },
     { type: 'image', data: shot.data, mimeType: 'image/png', uri: null },
-    { type: 'resource_text', uri: 'file:///notes.md', text: '# Notes\nKeep the tests fast.', mimeType: 'text/markdown' },
+    { type: 'resource_text', uri: 'attachment:///notes.md', text: '# Notes\nKeep the tests fast.', mimeType: 'text/markdown' },
   ]]);
   const kept = JSON.stringify(installation.store.writes(at));
   assert.ok(!kept.includes('Keep the tests fast') && !kept.includes('"137"') && !kept.includes('shot.png'), `no write of the chat's record held a file: ${kept}`);

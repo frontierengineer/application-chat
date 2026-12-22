@@ -325,9 +325,38 @@ test('files attached in the new chat form, by Attach, pasted on the prompt or dr
   await page.getByLabel('Prompt', { exact: true }).press('Enter');
   await page.locator('[data-part="user"]', { hasText: 'What do these say?' }).waitFor();
   await eventually(async () => (await partsSent(page, 'session-1')).length === 1, 'the first prompt');
-  assert.deepEqual(await partsSent(page, 'session-1'), [['What do these say?', 'image', 'file:///notes.md', 'file:///dropped.csv']]);
+  assert.deepEqual(await partsSent(page, 'session-1'), [['What do these say?', 'image', 'attachment:///notes.md', 'attachment:///dropped.csv']]);
   assert.equal(await page.locator('frontier-transcript [data-part="user"] img').count(), 1, 'the prompt shows with its files while the agent starts');
   assert.deepEqual(await chipsOf(page, '.composer'), [], 'the files went with the first prompt, so the composer holds none');
+  await page.close();
+});
+
+test('a file sent as text shows in its turn as a chip that shows the text in place when pressed, and one sent as bytes as a chip that opens nothing, neither named as a path on the worker', {}, async () => {
+  const page = await open('deck');
+  await page.getByRole('heading', { name: 'New chat' }).waitFor();
+  const openedBefore = (await openedIn(page)).length;
+  await page.getByLabel('Prompt', { exact: true }).fill('Read these');
+  await page.locator('.new-chat input[type="file"]').setInputFiles([
+    { name: 'notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# Notes') },
+    { name: 'brief.pdf', mimeType: 'application/pdf', buffer: Buffer.from([37, 80, 68, 70, 0]) },
+  ]);
+  await page.getByRole('button', { name: 'Start chat' }).click();
+  await eventually(async () => (await partsSent(page, 'session-1')).length === 1, 'the first prompt');
+  const sent = await partsSent(page, 'session-1');
+  assert.deepEqual(sent, [['Read these', 'attachment:///notes.md', 'attachment:///brief.pdf']]);
+  const turn = page.locator('frontier-transcript [data-part="user"]', { hasText: 'Read these' });
+  const textFile = turn.locator('details[data-part="attachment"]');
+  await textFile.waitFor();
+  assert.deepEqual(await textFile.locator('> summary frontier-chip').allTextContents(), ['notes.md · 7 B']);
+  assert.deepEqual(await turn.locator('frontier-chip[data-part="attachment"]').allTextContents(), ['brief.pdf · 5 B']);
+  const buttons = await turn.locator('button[data-part="attachment"]').count();
+  assert.equal(buttons, 0, 'no file in the turn offers to open a path on the worker');
+  assert.equal(await textFile.locator('pre').isVisible(), false, 'the text is hidden until the chip is pressed');
+  await textFile.locator('> summary').click();
+  assert.equal(await textFile.locator('pre code').textContent(), '# Notes');
+  assert.equal((await openedIn(page)).length, openedBefore, 'pressing the chip opened nothing beside the chat');
+  await said(page, 'a turn holding a file sent as text, pressed open, and one sent as bytes');
+  await shot(page, 'deck-first-prompt-text-file');
   await page.close();
 });
 
@@ -349,7 +378,7 @@ test('a file the agent does not take starts the chat and sends nothing: its word
   await page.getByRole('button', { name: 'Remove shot.png' }).click();
   await page.locator('.composer textarea').press('Enter');
   await eventually(async () => (await partsSent(page, 'session-1')).length === 1, 'the prompt to go once the image is removed');
-  assert.deepEqual(await partsSent(page, 'session-1'), [['Does this look right?', 'file:///notes.md']]);
+  assert.deepEqual(await partsSent(page, 'session-1'), [['Does this look right?', 'attachment:///notes.md']]);
   const chatId = await chatIdOf(page, 'Does this look right?');
   await eventually(async () => (await page.evaluate<unknown>(`window.installation.store.peek('chats/${chatId}').unsent`)) === null, 'the record to keep nothing unsent once a prompt went');
   await page.close();

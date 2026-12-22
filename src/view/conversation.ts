@@ -19,7 +19,7 @@ import type {
 import { type ChatPrompt, type ChatRecord, isPermissionMode, keptUsage, offeredModes, promptText, startsAfresh } from '../shared.ts';
 import { withoutSpoken } from '../spoken.ts';
 import { failedToast, failure } from '../text.ts';
-import { type Attachment, buildPrompt } from '../attachments.ts';
+import { type Attachment, asText, attachmentUri, buildPrompt } from '../attachments.ts';
 import { attachmentsOf, drawChips, takeFiles } from './attaching.ts';
 import { stateBadge, stateOf, type State } from './app.ts';
 import { ds, h, icon, info, say } from './dom.ts';
@@ -53,7 +53,7 @@ const TRANSCRIPT_LABELS = [
   'cancelled', 'max_tokens', 'max_turn_requests', 'refusal', 'turnFailed', 'error', 'warning', 'diffApproximate', 'image', 'audio',
   'kind_read', 'kind_edit', 'kind_delete', 'kind_move', 'kind_search', 'kind_execute', 'kind_think', 'kind_fetch', 'kind_switch_mode', 'kind_other',
   'info_thought', 'info_tool', 'info_raw', 'info_copy', 'info_copyMessage', 'info_location', 'info_link', 'info_attachment',
-  'info_mode', 'info_usage',
+  'info_attachmentText', 'info_mode', 'info_usage',
   'permission', 'permissionCommand', 'waitingApproval', 'info_permission',
 ] as const;
 
@@ -114,7 +114,10 @@ export type Width = 'column' | 'fill';
 function shownPart(file: Attachment): AttachmentPart {
   if (file.type.startsWith('image/')) return { type: 'image', data: file.data, mimeType: file.type, uri: null };
   if (file.type.startsWith('audio/')) return { type: 'audio', data: file.data, mimeType: file.type };
-  return { type: 'resource_blob', uri: `file:///${encodeURIComponent(file.name)}`, blob: file.data, mimeType: file.type || 'application/octet-stream' };
+  const text = asText(file);
+  const uri = attachmentUri(file.name);
+  if (text !== null) return { type: 'resource_text', uri, text, mimeType: file.type || 'text/plain' };
+  return { type: 'resource_blob', uri, blob: file.data, mimeType: file.type || 'application/octet-stream' };
 }
 
 type Notice = { tone: 'info' | 'warning' | 'danger'; title: string; text: string; action?: { label: string; said: string; run: () => void } } | null;

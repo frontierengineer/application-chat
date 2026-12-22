@@ -275,6 +275,7 @@
     "transcript.image": "Attached image",
     "transcript.in_progress": "Running",
     "transcript.info_attachment": "A file attached to the conversation; press it to open it beside the chat.",
+    "transcript.info_attachment_text": "A file attached to the prompt; press it to show or hide its text.",
     "transcript.info_copy": "Copies this text to the clipboard.",
     "transcript.info_copy_message": "Copies the agent's answer to the clipboard, as Markdown.",
     "transcript.info_link": "Opens this link in the browser.",

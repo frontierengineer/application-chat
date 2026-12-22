@@ -285,7 +285,7 @@ export class FakeSession {
     const start = (userPrompt: string, id: string | null): TranscriptEvent => ({ type: 'turn_start', userPrompt, turnId: id, timestamp: this.installation.now() });
     this.emit(start(texts.join('\n'), turnId), texts.map((text) => start(text, null)));
     if (typeof prompt !== 'string') {
-      for (const part of prompt) if (part.type === 'image') this.emit({ type: 'attachment', channel: 'user', content: part, timestamp: null });
+      for (const part of prompt) if (part.type !== 'text') this.emit({ type: 'attachment', channel: 'user', content: part, timestamp: null });
     }
     await this.installation.agent(this, turnId, prompt);
   }
