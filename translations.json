@@ -264,7 +264,7 @@
     "state.session_active": "Active",
     "state.session_inactive": "Inactive",
     "state.starting": "Starting",
-    "toast.try_again": "Try again.",
+    "toast.again_can_work": "Trying again can work.",
     "transcript.agent": "Agent",
     "transcript.audio": "Audio",
     "transcript.cancelled": "Canceled. What the agent did so far is kept.",

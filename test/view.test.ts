@@ -570,7 +570,7 @@ test('an agent asking for approval: the composer\'s Permissions select sets how 
   // A mode the agent did not take gives way to the one it runs in.
   await page.evaluate("window.installation.sessionMap.get('session-1').permissionModeFailure = { ok: false, retriable: true, message: 'the worker did not answer' }");
   await permissions.selectOption('auto');
-  assert.deepEqual(await toasted(page), { text: 'The permissions were not changed. The worker did not answer. Try again.', tone: 'danger' });
+  assert.deepEqual(await toasted(page), { text: 'The permissions were not changed. The worker did not answer. Trying again can work.', tone: 'danger' });
   await eventually(async () => (await permissions.inputValue()) === 'ask', 'the mode in use to show');
   await page.close();
 });
@@ -1364,7 +1364,7 @@ test('a File tab says where a file cannot be shown: outside the session\'s direc
   await page.close();
 });
 
-test('an act of the chat that did not come about is said in a toast that names it, why and what to do, with no notice in the chat; a choice not taken gives way to the one in use', {}, async () => {
+test('an act of the chat that did not come about is said in a toast that names it, why, and whether trying again can work, with no notice in the chat; a choice not taken gives way to the one in use', {}, async () => {
   const page = await open('deck');
   await startChat(page, 'Fix the flaky login test');
   await eventually(async () => (await page.getByLabel('Mode', { exact: true }).count()) === 1, 'the modes');
@@ -1396,7 +1396,7 @@ test('an act of the chat that did not come about is said in a toast that names i
   assert.equal(await page.getByLabel('Effort', { exact: true }).inputValue(), effort, 'the setting in use shows');
   await answers('session', 'setMode', { retriable: true, message: 'the worker did not answer' });
   await page.getByLabel('Mode', { exact: true }).selectOption('plan');
-  assert.deepEqual(await toasted(page), { text: 'The mode was not changed. The worker did not answer. Try again.', tone: 'danger' });
+  assert.deepEqual(await toasted(page), { text: 'The mode was not changed. The worker did not answer. Trying again can work.', tone: 'danger' });
   assert.equal(await page.getByLabel('Mode', { exact: true }).inputValue(), 'default', 'the mode in use shows');
 
   await page.getByLabel('Prompt', { exact: true }).fill('Run the suite');
@@ -1407,10 +1407,10 @@ test('an act of the chat that did not come about is said in a toast that names i
   await page.getByText('Prompt queued').waitFor();
   await answers('session', 'cancel', { retriable: true, message: 'the worker did not answer' });
   await page.getByRole('button', { name: 'Cancel queued prompt' }).click();
-  assert.deepEqual(await toasted(page), { text: 'The queued prompt was not canceled. The worker did not answer. Try again.', tone: 'danger' });
+  assert.deepEqual(await toasted(page), { text: 'The queued prompt was not canceled. The worker did not answer. Trying again can work.', tone: 'danger' });
   assert.equal(await page.getByText('Prompt queued').isVisible(), true, 'it is still queued');
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
-  assert.deepEqual(await toasted(page), { text: 'The turn was not stopped. The worker did not answer. Try again.', tone: 'danger' });
+  assert.deepEqual(await toasted(page), { text: 'The turn was not stopped. The worker did not answer. Trying again can work.', tone: 'danger' });
   await restored('session', 'cancel');
   await page.getByRole('button', { name: 'Cancel queued prompt' }).click();
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
@@ -1419,12 +1419,16 @@ test('an act of the chat that did not come about is said in a toast that names i
   await answers('store', 'putJsonEntry', { retriable: true, message: 'Another change to this chat was being saved at the same moment.' });
   await page.evaluate("window.modalAnswers.push({ title: 'The login test' })");
   await more('Rename');
-  assert.deepEqual(await toasted(page), { text: '“Fix the flaky login test” was not renamed. Another change to this chat was being saved at the same moment. Try again.', tone: 'danger' }, 'a retriable reason is followed by Try again, once');
+  assert.deepEqual(await toasted(page), { text: '“Fix the flaky login test” was not renamed. Another change to this chat was being saved at the same moment. Trying again can work.', tone: 'danger' }, 'a retriable reason says that trying again can work, as Frontier\'s own toasts do, and tells no one to');
+  await answers('store', 'putJsonEntry', { retriable: true, message: 'The store was busy, and trying again can work.' });
+  await page.evaluate("window.modalAnswers.push({ title: 'The login test' })");
+  await more('Rename');
+  assert.deepEqual(await toasted(page), { text: '“Fix the flaky login test” was not renamed. The store was busy, and trying again can work.', tone: 'danger' }, 'a reason that says so already is not told twice');
   await restored('store', 'putJsonEntry');
   const releasing = (answer: Record<string, unknown> | null) => page.evaluate(`window.installation.releaseFailure = ${JSON.stringify(answer)}`);
   await releasing({ ok: false, retriable: true, message: 'The worker refused to stop the agent.' });
   await more('Release');
-  assert.deepEqual(await toasted(page), { text: '“Fix the flaky login test” was not released. The worker refused to stop the agent. Try again.', tone: 'danger' });
+  assert.deepEqual(await toasted(page), { text: '“Fix the flaky login test” was not released. The worker refused to stop the agent. Trying again can work.', tone: 'danger' });
   await releasing({ ok: false, retriable: false, message: 'This session is another Application\'s.' });
   await more('Remove');
   assert.deepEqual(await toasted(page), { text: '“Fix the flaky login test” was not removed. This session is another Application\'s.', tone: 'danger', priority: 'high' });

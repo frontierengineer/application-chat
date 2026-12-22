@@ -17,12 +17,13 @@ export const sentence = (said: string): string => {
   return trimmed === '' || /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 };
 
-// What to say of an act that failed: what was not done, why, and to try again
-// where the same act can succeed as it is and the reason does not say so. One
-// where something has to change first stays until the person dismisses it.
+// What to say of an act that failed: what was not done, why, and, in Frontier's
+// own words for it, that trying again can work where the same act can succeed as
+// it is and the reason does not say so. One where something has to change first
+// stays until the person dismisses it.
 export function failedToast(t: (token: string) => string, undone: string, answer: Failure | Unavailable): ToastInput {
   const stays = !answer.unavailable && !answer.retriable;
   const again = !answer.unavailable && answer.retriable && !/\bagain\b/i.test(answer.message);
-  const said = [undone, sentence(answer.message), again ? t('toast.try_again') : ''].filter((each) => each !== '').join(' ');
+  const said = [undone, sentence(answer.message), again ? t('toast.again_can_work') : ''].filter((each) => each !== '').join(' ');
   return stays ? { text: said, tone: 'danger', priority: 'high' } : { text: said, tone: 'danger' };
 }
