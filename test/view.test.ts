@@ -1416,10 +1416,10 @@ test('an act of the chat that did not come about is said in a toast that names i
   await page.getByRole('button', { name: 'Stop', exact: true }).click();
   await eventually(async () => !(await page.getByRole('button', { name: 'Stop', exact: true }).isVisible()), 'the turn to stop');
 
-  await answers('store', 'putJsonEntry', { retriable: true, message: 'Another change to this chat was being saved at the same moment. Try again.' });
+  await answers('store', 'putJsonEntry', { retriable: true, message: 'Another change to this chat was being saved at the same moment.' });
   await page.evaluate("window.modalAnswers.push({ title: 'The login test' })");
   await more('Rename');
-  assert.deepEqual(await toasted(page), { text: '“Fix the flaky login test” was not renamed. Another change to this chat was being saved at the same moment. Try again.', tone: 'danger' }, 'a reason that says to try again is not told twice');
+  assert.deepEqual(await toasted(page), { text: '“Fix the flaky login test” was not renamed. Another change to this chat was being saved at the same moment. Try again.', tone: 'danger' }, 'a retriable reason is followed by Try again, once');
   await restored('store', 'putJsonEntry');
   const releasing = (answer: Record<string, unknown> | null) => page.evaluate(`window.installation.releaseFailure = ${JSON.stringify(answer)}`);
   await releasing({ ok: false, retriable: true, message: 'The worker refused to stop the agent.' });

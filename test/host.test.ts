@@ -120,6 +120,14 @@ test('a release Frontier refused is answered as it said, and the chat stays on i
   assert.deepEqual(value(await call('release-chat', { chatId: created.chatId })), { released: true });
 });
 
+test('a change to a chat that meets another saved at the same moment each time it is tried says so, retriable, and nothing of what to do', async () => {
+  const { installation, call } = setup();
+  const created = value(await call<CreateChatOutput>('create-chat', { runtimeId: 'claude', workerId: 'w1', projectId: 'frontier' }));
+  installation.store.putJsonEntry = async () => ({ ok: false, message: 'The key changed.', retriable: true, detail: { revision: 'elsewhere' } });
+  const answer = failureOf(await call('release-chat', { chatId: created.chatId }));
+  assert.deepEqual([answer.message, answer.retriable], ['Another change to this chat was being saved at the same moment.', true]);
+});
+
 test('a chat record kept before Frontier had projects resumes where its conversation began, and without one in a folder of its own', async () => {
   const { installation, call } = setup();
   installation.store.seed('chats/old', { id: 'old', title: 'Old', runtimeId: 'claude', workerId: 'w1', workspace: { workspaceId: 'project', title: 'project', mountedByChat: true }, model: null, agentDefinitionId: null, personaId: null, sessionId: null, agentSessionId: 'agent-old', createdAt: 1, lastPromptAt: null, releasedAt: 2 });
@@ -167,16 +175,16 @@ test('create-chat refuses bad input by field and runs nothing', async () => {
   assert.equal(failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w1', projectId: 5 })).field, 'projectId');
   assert.equal(failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w1', workspaceId: ['frontier:checkout'] })).field, 'workspaceId');
   assert.equal(failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w1', projectId: 'frontier', workName: 7 })).field, 'workName');
-  assert.equal(failureOf(await call('create-chat', { runtimeId: 'nope', workerId: 'w1' })).message, 'There is no runtime with the id nope. Install it first.');
+  assert.equal(failureOf(await call('create-chat', { runtimeId: 'nope', workerId: 'w1' })).message, 'There is no runtime with the id nope.');
   const both = failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w1', projectId: 'frontier', workspaceId: 'frontier:checkout' }));
   assert.deepEqual([both.field, both.message], ['projectId', 'Name a project, for a new worktree of it, or a workspace to share, not both.']);
   const unnamed = failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w1', workspaceId: 'frontier:checkout', workName: 'fix-login' }));
   assert.deepEqual([unnamed.field, unnamed.message], ['workName', "A work name names a new worktree's branch, so it goes with a project."]);
   const elsewhere = failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w2', projectId: 'frontier' }));
-  assert.deepEqual([elsewhere.field, elsewhere.message], ['projectId', "That project is on another worker. Choose a project on the chat's worker."]);
+  assert.deepEqual([elsewhere.field, elsewhere.message], ['projectId', 'That project is on another worker.']);
   assert.equal(failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w1', projectId: 'nope' })).message, 'That project does not exist.');
   const shared = failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w2', workspaceId: 'frontier:checkout' }));
-  assert.deepEqual([shared.field, shared.message], ['workspaceId', "That workspace is on another worker. Choose a workspace on the chat's worker."]);
+  assert.deepEqual([shared.field, shared.message], ['workspaceId', 'That workspace is on another worker.']);
   assert.equal(failureOf(await call('create-chat', { runtimeId: 'claude', workerId: 'w1', workspaceId: 'nope' })).message, 'No project has that workspace.');
   assert.equal(installation.createOptions.length, 0);
   const missing = failureOf(await call('prompt-chat', { chatId: 'nope', prompt: 'x' }));
@@ -261,6 +269,8 @@ test('a chat that starts keeps the last step its session took, and after 30 seco
   const record = () => installation.store.peek(`chats/${chatId}`) as ChatRecord;
   await turnsOfTheLoop();
   assert.deepEqual([record().starting?.step, record().starting?.late, record().starting?.prompt], ['Launching Claude Code', undefined, 'Tidy the README']);
+  const early = failureOf(await call('prompt-chat', { chatId, prompt: 'And the CHANGELOG' }));
+  assert.deepEqual([early.message, early.retriable], ["This chat's agent is still starting.", true], 'a prompt while it starts is refused, saying so and nothing of when to send it');
   await start.pass(29_999);
   assert.equal(record().starting?.late, undefined);
   await start.pass(1);
