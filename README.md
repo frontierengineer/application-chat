@@ -14,7 +14,9 @@ now, with the chats in no project in a group after them; or, as the person
 chooses under List by, all of them by when each was last active or was
 created or by name, or in a group per runtime or per worker. In a group the
 most recently active chat comes first, and a chat's line leaves out what its
-group says. The Surface keeps the choice. The list is the Design System's
+group says. A person shuts a group by its heading, and a chat opened from
+elsewhere opens its group again. The Surface keeps the choice and the groups
+shut. The list is the Design System's
 `frontier-list`, so it groups, orders and is worked by keyboard as every
 Application's lists are. It opens what is pressed in it, so it is never
 itself in a target, the area of a deck a person marks for what opens. **Chat**

@@ -42,7 +42,7 @@ type ListItem = {
   info: string;
   values: Record<string, ListGroup | number | string | null>;
 };
-type FrontierList = HTMLElement & { orders: { name: string; title: string; by: 'group' | 'newest' | 'alphabetical'; none?: string }[]; items: ListItem[] };
+type FrontierList = HTMLElement & { orders: { name: string; title: string; by: 'group' | 'newest' | 'alphabetical'; none?: string; info?: string }[]; items: ListItem[] };
 
 export class ChatApp {
   private readonly context: PanelContext;
@@ -54,6 +54,9 @@ export class ChatApp {
   // Each project's name as it is now, which heads its group, by id.
   private projectNames = new Map<string, string>();
   private listOrder: ListOrder;
+  // The chat or session the list last showed as chosen, undefined before it first drew; one chosen since, from
+  // anywhere, has its group opened once.
+  private listShown: Target | null | undefined = undefined;
   private selection: Selection = null;
   private filter = '';
   private conversation: Conversation | null = null;
@@ -84,15 +87,22 @@ export class ChatApp {
     const kept = context.surfacePreferences.get<string>('listOrder', 'project');
     this.listOrder = LIST_ORDERS.find((order) => order === kept) ?? 'project';
     const t = this.t;
-    this.list = ds('frontier-list', { label: t('list.label'), order: this.listOrder, 'order-label': t('list.order'), 'order-info': t('info.list_order') }) as FrontierList;
+    // The groups the person shut, by key, are kept for the Surface too.
+    const shut = context.surfacePreferences.get<string>('listCollapsed', '') ?? '';
+    this.list = ds('frontier-list', { label: t('list.label'), order: this.listOrder, 'order-label': t('list.order'), 'order-info': t('info.list_order'), ...(shut === '' ? {} : { collapsed: shut }) }) as FrontierList;
     this.list.orders = [
-      { name: 'project', title: t('list.order_project'), by: 'group', none: t('list.no_project') },
+      { name: 'project', title: t('list.order_project'), by: 'group', none: t('list.no_project'), info: t('info.group_project') },
       { name: 'active', title: t('list.order_active'), by: 'newest' },
       { name: 'created', title: t('list.order_created'), by: 'newest' },
       { name: 'title', title: t('list.order_title'), by: 'alphabetical' },
-      { name: 'runtime', title: t('list.order_runtime'), by: 'group' },
-      { name: 'worker', title: t('list.order_worker'), by: 'group' },
+      { name: 'runtime', title: t('list.order_runtime'), by: 'group', info: t('info.group_runtime') },
+      { name: 'worker', title: t('list.order_worker'), by: 'group', info: t('info.group_worker') },
     ];
+    this.list.addEventListener('frontier-toggle', (event) => {
+      const { key, expanded } = (event as CustomEvent<{ key: string; expanded: boolean }>).detail;
+      const others = this.shutGroups().filter((each) => each !== key);
+      this.context.surfacePreferences.set('listCollapsed', (expanded ? others : [...others, key]).join(' '));
+    });
     this.list.addEventListener('frontier-order', (event) => {
       const chosen = (event as CustomEvent<{ order: string }>).detail.order;
       this.listOrder = LIST_ORDERS.find((value) => value === chosen) ?? 'project';
@@ -490,9 +500,29 @@ export class ChatApp {
       });
     this.list.items = [...chats, ...sessions];
     const selected = targetOf(this.selection);
+    if (selected !== null && this.listShown !== undefined && selected !== this.listShown) this.open(chats.concat(sessions).find((each) => each.key === selected));
+    this.listShown = selected;
     if (selected === null) this.list.removeAttribute('selected');
     else this.list.setAttribute('selected', selected);
     this.list.setAttribute('empty', this.filter === '' ? t('list.empty') : t('list.no_match'));
+  }
+
+  private shutGroups(): string[] {
+    return (this.list.getAttribute('collapsed') ?? '').split(' ').filter((each) => each !== '');
+  }
+
+  // The list never opens a group by itself: a chat chosen from elsewhere, such as one opened in the Deck or just
+  // started, opens the group it is in, as the list now groups, where this panel shows the list.
+  private open(item: ListItem | undefined): void {
+    if (this.layout === 'conversation') return;
+    const group = item?.values[this.listOrder];
+    if (group === null || typeof group !== 'object') return;
+    const shut = this.shutGroups();
+    if (!shut.includes(group.key)) return;
+    const others = shut.filter((each) => each !== group.key);
+    if (others.length === 0) this.list.removeAttribute('collapsed');
+    else this.list.setAttribute('collapsed', others.join(' '));
+    this.context.surfacePreferences.set('listCollapsed', others.join(' '));
   }
 
   private conversationHost(): ConversationHost {
